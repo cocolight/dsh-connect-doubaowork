@@ -7,6 +7,7 @@
  */
 import { DoubaoWorkAdapter } from './lib/adapter.mjs'
 import { Config, readConfig as parseConfig } from './lib/config.mjs'
+import { createHostCredentialBackend } from './lib/credentials.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
 import { accountFromPastedCookie, captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
@@ -20,12 +21,12 @@ export const name = 'dsh-connect-doubaowork'
 export const PROVIDER = 'doubaowork-v2'
 export const PROVIDER_NAME = '豆包工作'
 export const API_PREFIX = '/plugins/dsh-connect-doubaowork'
-export const inject = ['llm', 'webServer']
+export const inject = ['llm', 'webServer', 'credentials', 'configEditor']
 
 export { Config }
 export function apply(ctx, rawConfig = {}) {
   const config = parseConfig(rawConfig)
-  const store = createStateStore()
+  const store = createStateStore(undefined, { credentials: createHostCredentialBackend(ctx) ?? undefined })
   const logger = ctx?.logger ?? console
   const channel = createChannel({
     maxConcurrent: () => config.maxConcurrent,
@@ -36,20 +37,16 @@ export function apply(ctx, rawConfig = {}) {
   const adapter = new DoubaoWorkAdapter({ store, channel, circuit, config })
 
   const publicJob = (job) => ({ status: job.status, accountId: job.accountId, error: job.error, startedAt: job.startedAt })
-  const routes = []
-  let releaseAdapter = () => {}
   let stopped = false
   let refreshTimer
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => {
       stopped = true
       if (refreshTimer) clearTimeout(refreshTimer)
-      for (const dispose of routes) { try { dispose() } catch { /* gone */ } }
-      try { releaseAdapter() } catch { /* gone */ }
       channel.dispose()
     }, 'dsh-connect-doubaowork: resources')
   }
-  if (ctx?.llm?.registerAdapter) releaseAdapter = ctx.llm.registerAdapter([PROVIDER], adapter)
+  if (ctx?.llm?.registerAdapter) ctx.llm.registerAdapter([PROVIDER], adapter)
 
   const json = (res, status, body) => {
     const text = JSON.stringify(body)
@@ -76,12 +73,12 @@ export function apply(ctx, rawConfig = {}) {
 
   const register = (path, handler) => {
     if (!ctx?.webServer?.register) return
-    routes.push(ctx.webServer.register({
+    ctx.webServer.register({
       kind: 'exact', path: `${API_PREFIX}${path}`, auth: 'required',
       handler: async (req, res) => {
         try { await handler(req, res) } catch (err) { json(res, 500, { ok: false, error: err?.message ?? String(err) }) }
       },
-    }))
+    })
   }
 
   // --- Settings panel UI (self-contained HTML) ---
@@ -313,11 +310,22 @@ export function apply(ctx, rawConfig = {}) {
   register('/settings', async (req, res) => {
     if ((req.method || 'GET') === 'GET') return json(res, 200, { ok: true, config })
     if ((req.method || 'GET') === 'POST') {
+      let editor = ctx?.configEditor
+      if (!editor && typeof ctx?.get === 'function') {
+        try { editor = ctx.get('configEditor') } catch { editor = null }
+      }
+      const entry = ctx?.fiber?.entry
+      if (!editor || entry === undefined) {
+        return json(res, 501, { ok: false, error: '当前宿主不支持持久化插件配置（configEditor 不可用）。' })
+      }
       const body = await readBody(req)
-      const next = parseConfig({ ...config, ...body })
-      Object.assign(config, next)
-      invalidateReadings()
-      return json(res, 200, { ok: true, config })
+      try {
+        await editor.edit(entry, (current) => ({ ...current, ...body }))
+        invalidateReadings()
+        return json(res, 200, { ok: true, config: parseConfig({ ...config, ...body }) })
+      } catch (err) {
+        return json(res, 400, { ok: false, error: err?.message ?? String(err) })
+      }
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
   })
@@ -373,7 +381,7 @@ export function apply(ctx, rawConfig = {}) {
 
   void store.read().catch((err) => logger.warn?.('dsh-connect-doubaowork: state read failed', err))
 
-  return { adapter, store, channel, circuit, config, routes }
+  return { adapter, store, channel, circuit, config }
 }
 
 function buildPanelHtml({ config, state, pool, circuit, readings, channel }) {
