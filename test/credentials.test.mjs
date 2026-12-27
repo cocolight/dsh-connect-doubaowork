@@ -6,7 +6,7 @@ import { join } from 'node:path'
 
 import { apply, API_PREFIX } from '../index.js'
 import { accountFromPastedCookie, saveCapturedAccount } from '../lib/capture.mjs'
-import { createHostCredentialBackend, credentialKeyOf } from '../lib/credentials.mjs'
+import { createFileCredentialBackend, createHostCredentialBackend, credentialKeyOf, defaultCredentialsPath, payloadOf } from '../lib/credentials.mjs'
 import { accountIdOf } from '../lib/identity.mjs'
 import { createStateStore } from '../lib/store.mjs'
 
@@ -122,6 +122,40 @@ test('POST /settings persists through configEditor instead of mutating memory', 
       { writeHead(s) { status = s }, end() {} },
     )
     assert.equal(status, 501)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('duplicate account ids are deduped and empty host credentials are backfilled from CLI file', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-repair-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const acc = accountFromPastedCookie({ cookie: 'sessionid=s3; uid_tt=100000000003' })
+    const id = accountIdOf(acc)
+    const key = credentialKeyOf(id)
+    const fallback = createFileCredentialBackend(defaultCredentialsPath())
+    await fallback.modifyRecord(key, () => ({ kind: 'grant', payload: payloadOf(acc) }))
+    const backend = memoryCredentialBackend()
+    backend.records.set(key, { kind: 'grant', payload: {} })
+    const statePath = join(dir, 'state.json')
+    writeFileSync(statePath, JSON.stringify({
+      version: 1,
+      localSalt: 'salt',
+      account: { id },
+      accounts: [{ id }, { id }],
+      pool: { enabled: true, members: [id, id] },
+    }, null, 2))
+    const store = createStateStore(statePath, { credentials: createHostCredentialBackend({ credentials: backend }) })
+    const state = await store.read()
+    assert.equal(state.accounts.length, 1)
+    assert.deepEqual(state.pool.members, [id])
+    assert.equal(state.account.cookies.sessionid, 's3')
+    assert.equal(backend.records.get(key).payload.cookies.sessionid, 's3')
+    assert.equal(readFileSync(statePath, 'utf8').includes('sessionid'), false)
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome
