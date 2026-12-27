@@ -6,6 +6,7 @@
  * refresh, and persistent risk circuit control.
  */
 import { DoubaoWorkAdapter } from './lib/adapter.mjs'
+import { Config, readConfig as parseConfig } from './lib/config.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
@@ -15,35 +16,14 @@ import { relayAvailability } from './lib/relay.mjs'
 import { createStateStore } from './lib/store.mjs'
 
 export const name = 'dsh-connect-doubaowork'
-export const PROVIDER = 'doubaowork'
+export const PROVIDER = 'doubaowork-v2'
 export const PROVIDER_NAME = '豆包工作'
 export const API_PREFIX = '/plugins/dsh-connect-doubaowork'
-export const inject = ['llm']
+export const inject = ['llm', 'webServer']
 
-function readConfig(raw) {
-  const value = raw && typeof raw === 'object' ? raw : {}
-  const num = (v, fb, min, max) => {
-    const n = Number(v)
-    if (!Number.isFinite(n)) return fb
-    return Math.min(max, Math.max(min, Math.trunc(n)))
-  }
-  return {
-    maxConcurrent: num(value.maxConcurrent, 1, 1, 4),
-    minIntervalMs: num(value.minIntervalMs, 1500, 0, 60_000),
-    jitterMs: num(value.jitterMs, 500, 0, 15_000),
-    idleTimeoutSeconds: num(value.idleTimeoutSeconds, 45, 5, 600),
-    requestTimeoutSeconds: num(value.requestTimeoutSeconds, 120, 10, 1800),
-    riskCooldownMinutes: num(value.riskCooldownMinutes, 60, 1, 1440),
-    autoRelayFallback: value.autoRelayFallback !== false,
-    deepThink: value.deepThink === true,
-    defaultEffort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(value.defaultEffort) ? value.defaultEffort : 'medium',
-    cdpPort: num(value.cdpPort, 9333, 1024, 65535),
-    autoRefreshMinutes: num(value.autoRefreshMinutes, 0, 0, 1440),
-  }
-}
-
+export { Config }
 export function apply(ctx, rawConfig = {}) {
-  const config = readConfig(rawConfig)
+  const config = parseConfig(rawConfig)
   const store = createStateStore()
   const logger = ctx?.logger ?? console
   const channel = createChannel({

@@ -98,3 +98,59 @@ node scripts/relay-smoke.mjs
 - **真实只读读取**：`readQuota` / `readPoints` / `readMenu` 打通，成功拉到真实额度、点数与模型目录（含倍率与上下文窗口）；
 - **真实直连流式对话**：`DoubaoWorkAdapter` 直连快轨成功返回 `OK`，首字 `ttftMs=1918`、总耗时 `totalMs=2211`；
 - **真实真增量续接**：第一轮发送 `bytes=553`（含 system + toolContract），第二轮 `continuation=true` 仅发送 `bytes=35`（省略 system 与 toolContract），真实豆包服务端正确续接并回复 `OK`（`ttftMs=1832`）。
+
+## 安装到 DSH 插件
+
+本项目已按 DeepSeek Harness 官方插件规范实现：
+- **宿主入口**（`index.js`）：导出 `name`、`inject = ['llm', 'webServer']`、标准 Schema `Config` 与 `apply(ctx, config)`，用 `ctx.effect` 管理资源清理。
+- **LLM 适配器**（`lib/adapter.mjs`）：遵循官方 `StreamChunk` 协议（`block-start` → `text-delta`/`reasoning-delta` → `block-end` → `usage` → `finish`，每个 `block-start` 必有配对 `block-end`；`finish` 永远是最后一个分片）。
+- **Web 设置卡片**（`client.js`）：按 `window.__ModuleLoader__.load({ id, factory })` 格式注册 `settings.section` 槽位，展示账号池/熔断/只读额度与刷新按钮。
+- **Provider ID 为 `doubaowork-v2`**（避免与已安装的 `dsh-connect-dbwork` 注册的 `doubaowork` 冲突，两者可共存）。
+
+### 方式一：从 GitHub 安装（pkl/pnpm 直接拉取源码，纯 ESM 无构建步骤）
+
+```bash
+# 在 DSH CLI 可用环境下：
+dsh plugin --profile desktop add github:cocolight/dsh-connect-doubaowork
+# 或锁定 commit：
+dsh plugin --profile desktop add github:cocolight/dsh-connect-doubaowork#<commit-sha>
+```
+
+### 方式二：手动添加到 profile manifest（与现有插件相同机制）
+
+1. 将本仓库目录链接/安装进 `$DSH_HOME/profiles/desktop/node_modules/dsh-connect-doubaowork`（如在 `~/.dsh/profiles/desktop` 执行 `pnpm add link:/path/to/dsh-connect-doubaowork`）。
+2. 在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 数组中加入 `dsh-connect-doubaowork`。
+3. 该包的 `cordis.patch.yml` 会自动注册插件行 `id: dsh-connect-doubaowork`；用户级 `cordis.patch.yml` 可覆盖配置，例如：
+
+```yaml
+- id: dsh-connect-doubaowork
+  name: dsh-connect-doubaowork
+  config:
+    maxConcurrent: 1
+    minIntervalMs: 1500
+    jitterMs: 500
+    idleTimeoutSeconds: 45
+    requestTimeoutSeconds: 120
+    riskCooldownMinutes: 60
+    autoRelayFallback: true
+    deepThink: false
+    defaultEffort: medium
+    cdpPort: 9333
+    autoRefreshMinutes: 0
+    estimateUsage: true
+```
+
+4. 重启 DSH 后，在模型选择器中选择 provider `doubaowork-v2`；设置页左侧出现「豆包工作」卡片。
+
+### 首次使用
+
+```bash
+# 导入本机已登录指纹 + DPAPI 凭据（或运行 --login 扫码登录）
+node scripts/capture-identity.mjs --import-existing
+# 或
+node scripts/capture-identity.mjs --login
+```
+
+## 声明式配置（`lib/config.mjs`）
+
+所有可调参数均通过导出的 `Config`（优先使用宿主 `@deepseek-ai/schemastery`，无该依赖时降级为内置 Standard Schema 校验）声明并提供默认值；非法配置会在加载时明确报错。
