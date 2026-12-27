@@ -19,7 +19,7 @@ test('plugin apply registers adapter on llm and exposes routes', () => {
   assert.equal(typeof registered[0].adapter.prepareCall, 'function')
   assert.equal(typeof registered[0].adapter.providerRetryPolicy, 'function')
   const paths = routes.map((r) => r.path)
-  for (const suffix of ['/status', '/account', '/diagnostics', '/circuit/resume']) {
+  for (const suffix of ['/status', '/account', '/diagnostics', '/circuit/resume', '/auth/browser/start', '/auth/browser/status', '/auth/browser/cancel', '/auth/cookie', '/auth/import-existing']) {
     assert.equal(paths.includes(API_PREFIX + suffix), true)
   }
   assert.equal(plugin.config.maxConcurrent, 1)
