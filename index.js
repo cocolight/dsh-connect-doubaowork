@@ -309,8 +309,10 @@ export function apply(ctx, rawConfig = {}) {
       const body = await readBody(req)
       try {
         await editor.edit(entry, (current) => ({ ...current, ...body }))
+        const next = parseConfig({ ...config, ...body })
+        Object.assign(config, next)
         invalidateReadings()
-        return json(res, 200, { ok: true, config: parseConfig({ ...config, ...body }) })
+        return json(res, 200, { ok: true, config: next })
       } catch (err) {
         return json(res, 400, { ok: false, error: err?.message ?? String(err) })
       }

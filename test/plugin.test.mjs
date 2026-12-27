@@ -215,3 +215,40 @@ test('GET /readings/points retries stale values, backs off on failure, and recov
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('POST /settings toggles showPointsCapsule and /status reflects it immediately', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-capsule-toggle-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const edited = []
+    const entry = { id: 'include:dsh-connect-doubaowork' }
+    const routes = new Map()
+    apply({
+      fiber: { entry },
+      get(key) { return key === 'configEditor' ? { async edit(e, change) { edited.push(change({ maxConcurrent: 1 })) } } : null },
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    const call = async (suffix, method, body) => {
+      let text = ''
+      await routes.get(API_PREFIX + suffix).handler(
+        { method, async *[Symbol.asyncIterator]() { yield JSON.stringify(body) } },
+        { writeHead() {}, end(t) { text = String(t) } },
+      )
+      return JSON.parse(text)
+    }
+    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, true)
+    const saved = await call('/settings', 'POST', { showPointsCapsule: false })
+    assert.equal(saved.ok, true)
+    assert.equal(saved.config.showPointsCapsule, false)
+    assert.equal(edited[0].showPointsCapsule, false)
+    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, false)
+    assert.equal((await call('/settings', 'GET')).config.showPointsCapsule, false)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
