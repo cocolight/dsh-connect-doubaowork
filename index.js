@@ -5,6 +5,7 @@
  * on the host web server, supports multi-account pool, read-only quota/points/menu
  * refresh, and persistent risk circuit control.
  */
+import { readFileSync } from 'node:fs'
 import { DoubaoWorkAdapter } from './lib/adapter.mjs'
 import { Config, readConfig as parseConfig } from './lib/config.mjs'
 import { createHostCredentialBackend } from './lib/credentials.mjs'
@@ -13,6 +14,7 @@ import { createCircuitBreaker } from './lib/circuit.mjs'
 import { captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
 import { clearAllCooldowns, poolSnapshot } from './lib/pool.mjs'
+import { ModelPreferenceError, modelPreferenceView, normalizeModelPreference } from './lib/model-preferences.mjs'
 import { invalidateReadings, readMenu, readPoints, readQuota, readingSnapshot } from './lib/readings.mjs'
 import { relayAvailability } from './lib/relay.mjs'
 import { createStateStore } from './lib/store.mjs'
@@ -22,6 +24,10 @@ export const PROVIDER = 'doubaowork-v2'
 export const PROVIDER_NAME = '豆包工作'
 export const API_PREFIX = '/plugins/dsh-connect-doubaowork'
 export const inject = ['llm', 'webServer', 'credentials', 'configEditor']
+
+const PACKAGE_VERSION = (() => {
+  try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '') } catch { return '' }
+})()
 
 export { Config }
 export function apply(ctx, rawConfig = {}) {
@@ -47,6 +53,10 @@ export function apply(ctx, rawConfig = {}) {
     }, 'dsh-connect-doubaowork: resources')
   }
   if (ctx?.llm?.registerAdapter) ctx.llm.registerAdapter([PROVIDER], adapter)
+
+  const emitModelsUpdated = () => {
+    try { ctx?.emit?.('llm/models-updated', PROVIDER) } catch { /* catalog refresh is best-effort */ }
+  }
 
   const json = (res, status, body) => {
     const text = JSON.stringify(body)
@@ -218,6 +228,7 @@ export function apply(ctx, rawConfig = {}) {
     if (kind === 'menu') {
       const models = await readMenu(acc, id, opts)
       await store.update((draft) => { draft.models = models; return draft })
+      emitModelsUpdated()
       return { kind, accountId: id, value: models }
     }
     throw new Error(`unknown reading kind: ${kind}`)
@@ -295,6 +306,32 @@ export function apply(ctx, rawConfig = {}) {
     return json(res, 200, { ok: true, resumed: id })
   })
 
+  register('/models', async (req, res) => {
+    if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const state = await store.read()
+    return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium') })
+  })
+
+  register('/model-preferences', async (req, res) => {
+    if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const body = await readBody(req)
+    try {
+      await store.update((draft) => {
+        const preference = normalizeModelPreference(draft, body?.key, body?.preference, config.defaultEffort || 'medium')
+        const settings = draft.settings && typeof draft.settings === 'object' && !Array.isArray(draft.settings) ? draft.settings : {}
+        const current = settings.modelPreferences && typeof settings.modelPreferences === 'object' && !Array.isArray(settings.modelPreferences) ? settings.modelPreferences : {}
+        draft.settings = { ...settings, modelPreferences: { ...current, [body.key]: preference } }
+        return draft
+      })
+      emitModelsUpdated()
+      const state = await store.read()
+      return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium') })
+    } catch (err) {
+      if (err instanceof ModelPreferenceError || err?.name === 'ModelPreferenceError') return json(res, 400, { ok: false, error: err.message })
+      throw err
+    }
+  })
+
   register('/settings', async (req, res) => {
     if ((req.method || 'GET') === 'GET') return json(res, 200, { ok: true, config })
     if ((req.method || 'GET') === 'POST') {
@@ -308,10 +345,17 @@ export function apply(ctx, rawConfig = {}) {
       }
       const body = await readBody(req)
       try {
-        await editor.edit(entry, (current) => ({ ...current, ...body }))
-        const next = parseConfig({ ...config, ...body })
+        const withoutRetired = (value) => {
+          if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+          const { showPointsCapsule: _retired, ...rest } = value
+          return rest
+        }
+        const patchBody = withoutRetired(body)
+        await editor.edit(entry, (current) => ({ ...withoutRetired(current), ...patchBody }))
+        const next = parseConfig({ ...config, ...patchBody })
         Object.assign(config, next)
         invalidateReadings()
+        emitModelsUpdated()
         return json(res, 200, { ok: true, config: next })
       } catch (err) {
         return json(res, 400, { ok: false, error: err?.message ?? String(err) })
@@ -322,7 +366,14 @@ export function apply(ctx, rawConfig = {}) {
 
   register('/version', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
-    return json(res, 200, { ok: true, plugin: 'dsh-connect-doubaowork', capabilities: ['auth.browser', 'auth.import-existing', 'pool', 'readings'] })
+    return json(res, 200, {
+      ok: true, plugin: 'dsh-connect-doubaowork', version: PACKAGE_VERSION, provider: PROVIDER, apiPrefix: API_PREFIX,
+      capabilities: [
+        'auth.browser', 'auth.import-existing', 'pool', 'readings',
+        'relay.cdp-fallback', 'continuation.incremental', 'tools.bridged',
+        'model.preferences', 'diagnostics', 'sdk.info',
+      ],
+    })
   })
 
   register('/status', async (req, res) => {
@@ -350,7 +401,9 @@ export function apply(ctx, rawConfig = {}) {
     const acc = activeAccountOf(state)
     const accId = acc ? accountIdOf(acc) : 'default'
     return json(res, 200, {
-      ok: true, provider: PROVIDER, channel: channel.snapshot(), circuit: await circuit.status(accId),
+      ok: true, provider: PROVIDER, version: PACKAGE_VERSION, registered: Boolean(ctx?.llm?.registerAdapter),
+      hasAccount: Boolean(acc), identity: acc ? validateIdentity(acc) : { ok: false, reason: '未配置账号' },
+      channel: channel.snapshot(), circuit: await circuit.status(accId),
       pool: poolSnapshot(state), relay: relayAvailability({ port: config.cdpPort }),
       lastTurn: adapter.lastTurn, sessions: await adapter.conversationStats(), config,
       readings: readingSnapshot(accId),
