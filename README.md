@@ -91,3 +91,10 @@ node scripts/capture-identity.mjs
 ```bash
 node scripts/relay-smoke.mjs
 ```
+
+### 真机联调实测（v0.1.0，真实豆包账号）
+
+- **同源身份采集**：`--import-existing` 读取本机 `~/.dsh/doubao-browser-fingerprint.json` + DPAPI 凭据（34 项 Cookie），通过 `validateIdentity` 校验并落盘；
+- **真实只读读取**：`readQuota` / `readPoints` / `readMenu` 打通，成功拉到真实额度、点数与模型目录（含倍率与上下文窗口）；
+- **真实直连流式对话**：`DoubaoWorkAdapter` 直连快轨成功返回 `OK`，首字 `ttftMs=1918`、总耗时 `totalMs=2211`；
+- **真实真增量续接**：第一轮发送 `bytes=553`（含 system + toolContract），第二轮 `continuation=true` 仅发送 `bytes=35`（省略 system 与 toolContract），真实豆包服务端正确续接并回复 `OK`（`ttftMs=1832`）。

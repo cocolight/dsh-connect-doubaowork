@@ -72,3 +72,18 @@ test('saveCapturedAccount validates and persists account', async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('accountFromFingerprint adopts web identity and sanitizes query', async () => {
+  const { accountFromFingerprint } = await import('../lib/capture.mjs')
+  const acc = accountFromFingerprint({
+    userAgent: 'Mozilla/5.0 Chrome/147.0 Safari/537.36',
+    referer: 'https://www.doubao.com/chat/',
+    secChUa: '"Chromium";v="147"',
+    query: { aid: '497858', device_id: '123456789012345678', msToken: 'secret', web_tab_id: 'tab', web_platform: 'browser' },
+  })
+  assert.equal(acc.identity.source, 'web')
+  assert.equal(acc.identity.query.aid, '497858')
+  assert.equal(acc.identity.query.web_platform, 'browser')
+  assert.equal('msToken' in acc.identity.query, false)
+  assert.equal('web_tab_id' in acc.identity.query, false)
+})
