@@ -19,7 +19,10 @@
 - 已完成真实浏览器 CDP 中继实现（`lib/relay.mjs`，基于 `Fetch.takeResponseBodyAsStream` + `IO.read` 流式读取 SSE），直连命中 `710022004` 时可自动回退；
 - 已完成 DSH 宿主接入：`apply()` 注册 `doubaowork` provider、`webServer` 诊断/控制路由（`/status`、`/account`、`/diagnostics`、`/circuit/resume`）；
 - 已补齐适配器契约方法（`providerInfo`、`listModels`、`resolveModel`、`prepareCall`、`conversationStats` 等）；
-- 暂不包含多账号池 UI、积分胶囊与每日签到；
+- 已支持多账号池与按账号独立设备指纹隔离（`lib/pool.mjs` + `accounts`/`pool`/`active` 路由），账号级失败（登录失效/风控/限流）自动冷却并切换下一健康账号；
+- 已实现只读额度/点数/模型目录刷新与 TTL 缓存（`lib/readings.mjs` + `/readings/*` 路由），以及自包含设置面板 `/panel`；
+- 已通过本地端到端冒烟测试（直连流式 + 真增量续接省略 toolContract + 710022004 多账号自动故障切换）；
+- 暂不包含每日签到与积分胶囊（设置卡片内已有只读额度/点数/模型目录刷新）；
 - 公开仓库严格执行隐私门禁（不包含任何真实 Cookie、token、手机号、uid 或本机路径）。
 
 ## 同源身份采集 CLI（v0.1.0 第 3 步）

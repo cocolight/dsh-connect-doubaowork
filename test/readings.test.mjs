@@ -1,0 +1,54 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { fetchQuota, fetchPoints, normalizeQuota, parseChatPageModels } from '../lib/upstream.mjs'
+import { invalidateReadings, readQuota, readPoints, readMenu, readingSnapshot } from '../lib/readings.mjs'
+
+const account = {
+  cookies: { uid_tt: '100000000001' },
+  identity: {
+    source: 'web', userAgent: 'Mozilla/5.0 Chrome/140.0',
+    referer: 'https://www.doubao.com/chat/', query: { aid: '497858' },
+  },
+}
+
+test('normalizeQuota extracts remaining/windows', () => {
+  const q = normalizeQuota({ data: { quota_remaining_amount: 80, quota_total_amount: 100, feature_group_name: '套餐', window_limits: [{ total_amount: 100, used_amount: 20, window_type: 4, used_percent: 20, end_time: 1999999999 }] } })
+  assert.equal(q.remainingAmount, 80)
+  assert.equal(q.windows[0].remaining, 80)
+})
+
+test('parseChatPageModels extracts office menu entries', () => {
+  const menu = { menuConfV2: { mode_list: { item_list: [{ mode_id: '3', default_conversation_mode: 'office', model_list: { item_list: [{ model_item_key: 'work-auto', name: '豆包工作', model_extra_params: { total_window_size: 300000 }, tag_list: [{ tag_text: '倍率 1x' }] }] } }] } } }
+  const html = `<html><script>window.__STATE__ = {"modeSelectData":${JSON.stringify(menu)}};</script></html>`
+  const models = parseChatPageModels(html)
+  assert.equal(models.length, 1)
+  assert.equal(models[0].key, 'work-auto')
+  assert.equal(models[0].window, 300000)
+  assert.equal(models[0].rateText, '倍率 1x')
+})
+
+test('readQuota / readPoints cache with TTL and reflect snapshot', async () => {
+  const id = 'acct-read-' + Date.now()
+  let calls = 0
+  const fetchImpl = async () => { calls += 1; return new Response(JSON.stringify({ data: { quota_remaining_amount: 10, quota_total_amount: 20, points: [{ id: 'p1' }] } }), { status: 200, headers: { 'content-type': 'application/json' } }) }
+  const acc = { ...account, }
+  const q1 = await readQuota(acc, id, { fetchImpl })
+  assert.equal(q1.remainingAmount, 10)
+  const p1 = await readPoints(acc, id, { fetchImpl })
+  assert.equal(p1.count, 1)
+  await readQuota(acc, id, { fetchImpl })
+  assert.equal(calls, 2)
+  const snap = readingSnapshot(id)
+  assert.equal(snap.quota.value.remainingAmount, 10)
+  invalidateReadings(id)
+  assert.equal(readingSnapshot(id).quota.value, null)
+})
+
+test('readMenu parses model catalog from page html', async () => {
+  const id = 'acct-menu-' + Date.now()
+  const menu = { menuConfV2: { mode_list: { item_list: [{ mode_id: '3', model_list: { item_list: [{ model_item_key: 'm-fast', name: 'Fast' }] } }] } } }
+  const fetchImpl = async () => new Response(`<script>{"modeSelectData":${JSON.stringify(menu)}}</script>`, { status: 200 })
+  const models = await readMenu(account, id, { fetchImpl })
+  assert.equal(models[0].key, 'm-fast')
+})

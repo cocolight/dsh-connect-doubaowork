@@ -1,15 +1,17 @@
 /**
  * DSH host half of dsh-connect-doubaowork.
  *
- * Registers one `llm` provider route, exposes loopback JSON diagnostics/control
- * routes on the host web server, and keeps settings + session table in the
- * plugin's own atomic state store.
+ * Registers one `llm` provider route, exposes loopback JSON API + settings panel
+ * on the host web server, supports multi-account pool, read-only quota/points/menu
+ * refresh, and persistent risk circuit control.
  */
 import { DoubaoWorkAdapter } from './lib/adapter.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
-import { openRelayCompletion, relayAvailability } from './lib/relay.mjs'
+import { clearAllCooldowns, poolSnapshot } from './lib/pool.mjs'
+import { invalidateReadings, readMenu, readPoints, readQuota, readingSnapshot } from './lib/readings.mjs'
+import { relayAvailability } from './lib/relay.mjs'
 import { createStateStore } from './lib/store.mjs'
 
 export const name = 'dsh-connect-doubaowork'
@@ -36,6 +38,7 @@ function readConfig(raw) {
     deepThink: value.deepThink === true,
     defaultEffort: ['low', 'medium', 'high', 'xhigh', 'max'].includes(value.defaultEffort) ? value.defaultEffort : 'medium',
     cdpPort: num(value.cdpPort, 9333, 1024, 65535),
+    autoRefreshMinutes: num(value.autoRefreshMinutes, 0, 0, 1440),
   }
 }
 
@@ -48,31 +51,32 @@ export function apply(ctx, rawConfig = {}) {
     minIntervalMs: () => config.minIntervalMs,
     jitterMs: () => config.jitterMs,
   })
-  const circuit = createCircuitBreaker({
-    cooldownMs: () => config.riskCooldownMinutes * 60_000,
-  })
+  const circuit = createCircuitBreaker({ cooldownMs: () => config.riskCooldownMinutes * 60_000 })
   const adapter = new DoubaoWorkAdapter({ store, channel, circuit, config })
 
   const routes = []
   let releaseAdapter = () => {}
   let stopped = false
+  let refreshTimer
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => {
       stopped = true
+      if (refreshTimer) clearTimeout(refreshTimer)
       for (const dispose of routes) { try { dispose() } catch { /* gone */ } }
       try { releaseAdapter() } catch { /* gone */ }
       channel.dispose()
     }, 'dsh-connect-doubaowork: resources')
   }
-
-  if (ctx?.llm?.registerAdapter) {
-    releaseAdapter = ctx.llm.registerAdapter([PROVIDER], adapter)
-  }
+  if (ctx?.llm?.registerAdapter) releaseAdapter = ctx.llm.registerAdapter([PROVIDER], adapter)
 
   const json = (res, status, body) => {
     const text = JSON.stringify(body)
     res.writeHead?.(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text) })
     res.end?.(text)
+  }
+  const html = (res, status, body) => {
+    res.writeHead?.(status, { 'content-type': 'text/html; charset=utf-8' })
+    res.end?.(body)
   }
   const readBody = async (req) => {
     const chunks = []
@@ -81,92 +85,243 @@ export function apply(ctx, rawConfig = {}) {
     try { return JSON.parse(Buffer.concat(chunks).toString('utf8')) } catch { return {} }
   }
 
+  // Active account helper: activeAccountId -> state.account -> first of pool.
+  const activeAccountOf = (state) => {
+    if (state.account) return state.account
+    if (Array.isArray(state.accounts) && state.accounts.length) return state.accounts[0]
+    return null
+  }
+
   const register = (path, handler) => {
     if (!ctx?.webServer?.register) return
     routes.push(ctx.webServer.register({
-      kind: 'exact',
-      path: `${API_PREFIX}${path}`,
-      auth: 'required',
+      kind: 'exact', path: `${API_PREFIX}${path}`, auth: 'required',
       handler: async (req, res) => {
         try { await handler(req, res) } catch (err) { json(res, 500, { ok: false, error: err?.message ?? String(err) }) }
       },
     }))
   }
 
-  register('/status', async (req, res) => {
+  // --- Settings panel UI (self-contained HTML) ---
+  register('/panel', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
     const state = await store.read()
-    const account = state.account
-    const accountId = account ? accountIdOf(account) : 'default'
-    return json(res, 200, {
-      ok: true,
-      provider: PROVIDER,
-      registered: Boolean(ctx?.llm?.registerAdapter),
-      hasAccount: Boolean(account),
-      identity: account ? validateIdentity(account) : { ok: false, reason: '未配置账号' },
-      channel: channel.snapshot(),
-      circuit: await circuit.status(accountId),
-      relay: relayAvailability({ port: config.cdpPort }),
-      lastTurn: adapter.lastTurn,
-      config,
-    })
+    const acc = activeAccountOf(state)
+    const accId = acc ? accountIdOf(acc) : 'default'
+    const snap = readingSnapshot(accId)
+    const pool = state.accounts ?? (state.account ? [state.account] : [])
+    const page = buildPanelHtml({ config, state, pool, circuit: await circuit.status(accId), readings: snap, channel: channel.snapshot() })
+    return html(res, 200, page)
   })
 
-  register('/account', async (req, res) => {
-    if ((req.method || 'GET') === 'GET') {
+  // --- Multi-account pool management ---
+  register('/accounts', async (req, res) => {
+    const method = req.method || 'GET'
+    if (method === 'GET') {
       const state = await store.read()
-      if (!state.account) return json(res, 200, { ok: true, configured: false })
-      const check = validateIdentity(state.account)
-      return json(res, 200, {
-        ok: true,
-        configured: true,
-        accountId: accountIdOf(state.account),
-        identityValid: check.ok,
-        identityReason: check.ok ? '' : check.reason,
-        identitySource: state.account.identity?.source ?? '',
-        cookieKeys: Object.keys(state.account.cookies ?? {}),
-      })
+      const list = (state.accounts ?? (state.account ? [state.account] : [])).map((a) => ({
+        id: accountIdOf(a), source: a.identity?.source ?? '', disabled: Boolean(a.disabled), active: activeAccountOf(state) === a,
+      }))
+      return json(res, 200, { ok: true, accounts: list, pool: state.pool ?? { enabled: true } })
     }
-    if ((req.method || 'GET') === 'POST') {
+    if (method === 'POST') {
       const body = await readBody(req)
       const account = body?.account
       if (!account || typeof account !== 'object') return json(res, 400, { ok: false, error: 'missing account object' })
       const check = validateIdentity(account)
       if (!check.ok) return json(res, 400, { ok: false, error: check.reason })
-      await store.update((draft) => { draft.account = account; return draft })
-      return json(res, 200, { ok: true, accountId: accountIdOf(account) })
+      const id = accountIdOf(account)
+      await store.update((draft) => {
+        draft.accounts = Array.isArray(draft.accounts) ? draft.accounts : []
+        const idx = draft.accounts.findIndex((a) => accountIdOf(a) === id)
+        if (idx >= 0) draft.accounts[idx] = account; else draft.accounts.push(account)
+        if (!draft.account) draft.account = account
+        draft.pool = draft.pool || { enabled: true, members: [] }
+        draft.pool.members = Array.isArray(draft.pool.members) ? draft.pool.members : []
+        if (!draft.pool.members.includes(id)) draft.pool.members.push(id)
+        return draft
+      })
+      return json(res, 200, { ok: true, accountId: id })
+    }
+    if (method === 'DELETE') {
+      const body = await readBody(req)
+      const id = String(body?.id || '')
+      if (!id) return json(res, 400, { ok: false, error: 'missing account id' })
+      await store.update((draft) => {
+        draft.accounts = (draft.accounts ?? []).filter((a) => accountIdOf(a) !== id)
+        if (draft.pool?.members) draft.pool.members = draft.pool.members.filter((m) => m !== id)
+        if (draft.account && accountIdOf(draft.account) === id) draft.account = draft.accounts[0] ?? null
+        return draft
+      })
+      return json(res, 200, { ok: true, removed: id })
+    }
+    return json(res, 405, { ok: false, error: 'method not allowed' })
+  })
+
+  register('/account/active', async (req, res) => {
+    if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const body = await readBody(req)
+    const id = String(body?.id || '')
+    const state = await store.read()
+    const found = (state.accounts ?? []).find((a) => accountIdOf(a) === id)
+    if (!found) return json(res, 404, { ok: false, error: 'account not found' })
+    await store.update((draft) => { draft.account = found; return draft })
+    return json(res, 200, { ok: true, active: id })
+  })
+
+  // --- Read-only quota / points / menu refresh ---
+  const doRead = async (kind, force) => {
+    const state = await store.read()
+    const acc = activeAccountOf(state)
+    if (!acc) throw new Error('尚未配置账号')
+    const id = accountIdOf(acc)
+    const opts = { localSalt: state.localSalt, force, fetchImpl: adapter.fetchImpl, baseUrl: adapter.baseUrl }
+    if (kind === 'quota') return { kind, accountId: id, value: await readQuota(acc, id, opts) }
+    if (kind === 'points') return { kind, accountId: id, value: await readPoints(acc, id, opts) }
+    if (kind === 'menu') {
+      const models = await readMenu(acc, id, opts)
+      await store.update((draft) => { draft.models = models; return draft })
+      return { kind, accountId: id, value: models }
+    }
+    throw new Error(`unknown reading kind: ${kind}`)
+  }
+
+  for (const kind of ['quota', 'points', 'menu']) {
+    register(`/readings/${kind}`, async (req, res) => {
+      const method = req.method || 'GET'
+      if (method === 'GET') {
+        const state = await store.read()
+        const acc = activeAccountOf(state)
+        const id = acc ? accountIdOf(acc) : 'default'
+        const snap = readingSnapshot(id)[kind] || null
+        return json(res, 200, { ok: true, accountId: id, reading: snap })
+      }
+      if (method === 'POST') {
+        const body = await readBody(req)
+        try {
+          const result = await doRead(kind, Boolean(body?.force))
+          return json(res, 200, { ok: true, ...result })
+        } catch (err) {
+          return json(res, 200, { ok: false, error: err?.message ?? String(err) })
+        }
+      }
+      return json(res, 405, { ok: false, error: 'method not allowed' })
+    })
+  }
+
+  // --- Legacy account + circuit + status/diagnostics ---
+  register('/account', async (req, res) => {
+    const method = req.method || 'GET'
+    if (method === 'GET') {
+      const state = await store.read()
+      const acc = activeAccountOf(state)
+      if (!acc) return json(res, 200, { ok: true, configured: false })
+      const check = validateIdentity(acc)
+      return json(res, 200, { ok: true, configured: true, accountId: accountIdOf(acc), identityValid: check.ok, identityReason: check.ok ? '' : check.reason, identitySource: acc.identity?.source ?? '', cookieKeys: Object.keys(acc.cookies ?? {}) })
+    }
+    if (method === 'POST') {
+      const body = await readBody(req)
+      const account = body?.account
+      if (!account || typeof account !== 'object') return json(res, 400, { ok: false, error: 'missing account object' })
+      const check = validateIdentity(account)
+      if (!check.ok) return json(res, 400, { ok: false, error: check.reason })
+      const id = accountIdOf(account)
+      await store.update((draft) => {
+        draft.account = account
+        draft.accounts = Array.isArray(draft.accounts) ? draft.accounts : []
+        const idx = draft.accounts.findIndex((a) => accountIdOf(a) === id)
+        if (idx >= 0) draft.accounts[idx] = account; else draft.accounts.push(account)
+        draft.pool = draft.pool || { enabled: true, members: [] }
+        if (!draft.pool.members.includes(id)) draft.pool.members.push(id)
+        return draft
+      })
+      return json(res, 200, { ok: true, accountId: id })
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
   })
 
   register('/circuit/resume', async (req, res) => {
     if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const body = await readBody(req).catch(() => ({}))
+    if (body?.all === true) { await circuit.resume('*'); clearAllCooldowns(); return json(res, 200, { ok: true, resumed: '*' }) }
     const state = await store.read()
-    const id = state.account ? accountIdOf(state.account) : 'default'
-    await circuit.resume(id)
+    const id = body?.id || (activeAccountOf(state) ? accountIdOf(activeAccountOf(state)) : 'default')
+    await circuit.resume(id); clearAllCooldowns()
     return json(res, 200, { ok: true, resumed: id })
+  })
+
+  register('/settings', async (req, res) => {
+    if ((req.method || 'GET') === 'GET') return json(res, 200, { ok: true, config })
+    if ((req.method || 'GET') === 'POST') {
+      const body = await readBody(req)
+      const next = readConfig({ ...config, ...body })
+      Object.assign(config, next)
+      invalidateReadings()
+      return json(res, 200, { ok: true, config })
+    }
+    return json(res, 405, { ok: false, error: 'method not allowed' })
+  })
+
+  register('/status', async (req, res) => {
+    if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const state = await store.read()
+    const acc = activeAccountOf(state)
+    const accId = acc ? accountIdOf(acc) : 'default'
+    const list = state.accounts ?? (state.account ? [state.account] : [])
+    const circMap = {}
+    for (const a of list) { const id = accountIdOf(a); circMap[id] = await circuit.status(id) }
+    return json(res, 200, {
+      ok: true, provider: PROVIDER, registered: Boolean(ctx?.llm?.registerAdapter),
+      hasAccount: Boolean(acc), identity: acc ? validateIdentity(acc) : { ok: false, reason: '未配置账号' },
+      channel: channel.snapshot(), circuit: await circuit.status(accId), pool: poolSnapshot(state, circMap),
+      relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, config,
+      readings: readingSnapshot(accId),
+    })
   })
 
   register('/diagnostics', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
     const state = await store.read()
-    const account = state.account
-    const accountId = account ? accountIdOf(account) : 'default'
+    const acc = activeAccountOf(state)
+    const accId = acc ? accountIdOf(acc) : 'default'
     return json(res, 200, {
-      ok: true,
-      provider: PROVIDER,
-      channel: channel.snapshot(),
-      circuit: await circuit.status(accountId),
-      relay: relayAvailability({ port: config.cdpPort }),
-      lastTurn: adapter.lastTurn,
-      sessions: await adapter.conversationStats(),
-      config,
+      ok: true, provider: PROVIDER, channel: channel.snapshot(), circuit: await circuit.status(accId),
+      pool: poolSnapshot(state), relay: relayAvailability({ port: config.cdpPort }),
+      lastTurn: adapter.lastTurn, sessions: await adapter.conversationStats(), config,
+      readings: readingSnapshot(accId),
     })
   })
+
+  // Optional background catalog refresh (0 disables).
+  const armRefresh = () => {
+    if (refreshTimer) clearTimeout(refreshTimer)
+    refreshTimer = undefined
+    if (stopped || config.autoRefreshMinutes <= 0) return
+    refreshTimer = setTimeout(async () => {
+      try { await doRead('quota', false).catch(() => {}) } finally { armRefresh() }
+    }, config.autoRefreshMinutes * 60_000)
+    refreshTimer.unref?.()
+  }
+  armRefresh()
 
   void store.read().catch((err) => logger.warn?.('dsh-connect-doubaowork: state read failed', err))
 
   return { adapter, store, channel, circuit, config, routes }
 }
 
+function buildPanelHtml({ config, state, pool, circuit, readings, channel }) {
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]))
+  const quota = readings?.quota?.value
+  const points = readings?.points?.value
+  const rows = pool.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.identity?.source || 'unknown')}</td><td>${a.disabled ? 'disabled' : 'enabled'}</td></tr>`).join('')
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>豆包工作面板</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:780px;margin:24px auto;padding:0 16px;color:#1f2328}h1{font-size:20px}h2{font-size:16px;margin-top:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:6px 8px;text-align:left}.badge{display:inline-block;padding:2px 8px;border-radius:10px;background:#eef;margin-left:8px}button{cursor:pointer;padding:6px 12px}</style></head><body>` +
+    `<h1>dsh-connect-doubaowork 豆包工作面板</h1>` +
+    `<p>账号池：${pool.length} 个 | 渠道并发：${esc(JSON.stringify(channel))} | 熔断：${circuit.open ? '冷却中 ' + Math.ceil(circuit.remainingMs / 60000) + ' 分钟' : '正常'}</p>` +
+    `<h2>账号池（按账号独立设备指纹隔离）</h2><table><thead><tr><th>#</th><th>身份来源</th><th>状态</th></tr></thead><tbody>${rows || '<tr><td colspan="3">尚未配置账号</td></tr>'}</tbody></table>` +
+    `<h2>只读额度与点数</h2><p>套餐剩余：${quota?.remainingAmount ?? '（未刷新）'} / 总额：${quota?.totalAmount ?? '（未刷新）'} | 点数条数：${points?.count ?? '（未刷新）'}</p><p><button onclick="fetch('/plugins/dsh-connect-doubaowork/readings/quota',{method:'POST',headers:{'content-type':'application/json'},body:'{\"force\":true}'}).then(()=>location.reload())">刷新额度</button> <button onclick="fetch('/plugins/dsh-connect-doubaowork/readings/points',{method:'POST',headers:{'content-type':'application/json'},body:'{\"force\":true}'}).then(()=>location.reload())">刷新点数</button> <button onclick="fetch('/plugins/dsh-connect-doubaowork/readings/menu',{method:'POST',headers:{'content-type':'application/json'},body:'{\"force\":true}'}).then(()=>location.reload())">刷新模型目录</button></p>` +
+    `<h2>设置</h2><p>maxConcurrent=${config.maxConcurrent} · minIntervalMs=${config.minIntervalMs} · jitterMs=${config.jitterMs} · idleTimeout=${config.idleTimeoutSeconds}s · requestTimeout=${config.requestTimeoutSeconds}s · deepThink=${config.deepThink} · defaultEffort=${esc(config.defaultEffort)}</p>` +
+    `</body></html>`
+}
+
 export { DoubaoWorkAdapter, createChannel, createCircuitBreaker, createStateStore }
+export { candidateAccounts, cooldownOf, markFailure, markSuccess } from './lib/pool.mjs'
