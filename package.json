@@ -13,6 +13,7 @@
   "files": [
     "index.js",
     "lib",
+    "scripts",
     "cordis.patch.yml",
     "README.md",
     "LICENSE"
@@ -20,7 +21,8 @@
   "scripts": {
     "test": "node --test",
     "check:pii": "node scripts/check-pii.mjs",
-    "check": "node scripts/check-pii.mjs && node --test"
+    "check": "node scripts/check-pii.mjs && node --test",
+    "capture": "node scripts/capture-identity.mjs"
   },
   "dsh": {
     "bundle": {

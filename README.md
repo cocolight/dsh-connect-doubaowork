@@ -22,6 +22,21 @@
 - 暂不包含多账号池 UI、积分胶囊与每日签到；
 - 公开仓库严格执行隐私门禁（不包含任何真实 Cookie、token、手机号、uid 或本机路径）。
 
+## 同源身份采集 CLI（v0.1.0 第 3 步）
+
+插件默认使用 `~/.dsh/doubaowork-browser-profile` 专用浏览器 profile。首次登录并采集一次即可：
+
+```bash
+# 从浏览器实时抓取 Cookie + 同源请求身份（自动剔除 msToken/a_bogus/web_tab_id）并写入 ~/.dsh/doubaowork-state.json
+node scripts/capture-identity.mjs
+
+# 查看已保存账号与当前熔断状态
+node scripts/capture-identity.mjs --status
+
+# 人工完成验证后解除本地 710022004 熔断
+node scripts/capture-identity.mjs --resume
+```
+
 ## 常用命令
 
 ```bash
@@ -51,5 +66,6 @@ lib/
   relay.mjs           稳轨浏览器 CDP 中继接口
   adapter.mjs         DSH 模型适配器（重试策略、前缀缓冲、诊断）
 scripts/check-pii.mjs 公开仓库隐私扫描门禁
+scripts/capture-identity.mjs 同源身份抓取与落盘 CLI
 test/                 单元测试与本地 mock SSE 测试
 ```
