@@ -17,27 +17,34 @@ test('Config schema fills defaults for empty input', () => {
   assert.equal(cfg.cdpPort, DEFAULTS.cdpPort)
   assert.equal(cfg.autoRefreshMinutes, DEFAULTS.autoRefreshMinutes)
   assert.equal(cfg.estimateUsage, DEFAULTS.estimateUsage)
-  assert.equal(cfg.showPointsCapsule, true)
+  assert.equal('showPointsCapsule' in DEFAULTS, false)
+  assert.equal('showPointsCapsule' in cfg, false)
 })
 
 test('Config schema accepts valid overrides', () => {
-  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, showPointsCapsule: false })
+  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, estimateUsage: false })
   assert.equal(cfg.maxConcurrent, 2)
   assert.equal(cfg.minIntervalMs, 1000)
   assert.equal(cfg.deepThink, true)
   assert.equal(cfg.defaultEffort, 'high')
   assert.equal(cfg.cdpPort, 9444)
-  assert.equal(cfg.showPointsCapsule, false)
+  assert.equal(cfg.estimateUsage, false)
 })
 
 test('Config schema rejects invalid values loudly', () => {
   assert.throws(() => readConfig({ maxConcurrent: 99 }))
   assert.throws(() => readConfig({ idleTimeoutSeconds: 1 }))
   assert.throws(() => readConfig({ defaultEffort: 'ultra' }))
-  assert.throws(() => readConfig({ showPointsCapsule: 'yes' }))
   if (!usingSchemastery) {
     assert.throws(() => normalizeConfig({ autoRelayFallback: 'yes' }))
   }
+})
+
+test('retired capsule option from older profiles is ignored and stripped', () => {
+  const cfg = readConfig({ estimateUsage: false, showPointsCapsule: 'yes' })
+  assert.equal(cfg.estimateUsage, false)
+  assert.equal('showPointsCapsule' in cfg, false)
+  assert.equal('showPointsCapsule' in normalizeConfig({ estimateUsage: false, showPointsCapsule: false }), false)
 })
 
 test('Config is Standard Schema compatible', () => {

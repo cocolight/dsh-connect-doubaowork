@@ -216,8 +216,8 @@ test('GET /readings/points retries stale values, backs off on failure, and recov
   }
 })
 
-test('POST /settings toggles showPointsCapsule and /status reflects it immediately', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'dbw-capsule-toggle-'))
+test('POST /settings persists runtime options and strips the retired capsule key', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-settings-runtime-'))
   const prevHome = process.env.DSH_HOME
   process.env.DSH_HOME = dir
   try {
@@ -226,7 +226,7 @@ test('POST /settings toggles showPointsCapsule and /status reflects it immediate
     const routes = new Map()
     apply({
       fiber: { entry },
-      get(key) { return key === 'configEditor' ? { async edit(e, change) { edited.push(change({ maxConcurrent: 1 })) } } : null },
+      get(key) { return key === 'configEditor' ? { async edit(e, change) { edited.push(change({ maxConcurrent: 1, showPointsCapsule: true })) } } : null },
       effect() {},
       llm: { registerAdapter() { return () => {} } },
       webServer: { register(route) { routes.set(route.path, route); return () => {} } },
@@ -239,13 +239,15 @@ test('POST /settings toggles showPointsCapsule and /status reflects it immediate
       )
       return JSON.parse(text)
     }
-    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, true)
-    const saved = await call('/settings', 'POST', { showPointsCapsule: false })
+    assert.equal('showPointsCapsule' in (await call('/status', 'GET')).config, false)
+    const saved = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false })
     assert.equal(saved.ok, true)
-    assert.equal(saved.config.showPointsCapsule, false)
-    assert.equal(edited[0].showPointsCapsule, false)
-    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, false)
-    assert.equal((await call('/settings', 'GET')).config.showPointsCapsule, false)
+    assert.equal(saved.config.estimateUsage, false)
+    assert.equal('showPointsCapsule' in saved.config, false)
+    assert.equal(edited[0].estimateUsage, false)
+    assert.equal('showPointsCapsule' in edited[0], false)
+    assert.equal((await call('/status', 'GET')).config.estimateUsage, false)
+    assert.equal((await call('/settings', 'GET')).config.estimateUsage, false)
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome

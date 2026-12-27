@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path'
 import vm from 'node:vm'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
+const API = '/plugins/dsh-connect-doubaowork'
 
 function loadClientModule() {
   const code = readFileSync(join(root, 'client.js'), 'utf8')
@@ -26,24 +27,6 @@ function loadClientModule() {
   assert.equal(loaded.id, 'dsh-connect-doubaowork')
   assert.equal(typeof loaded.factory, 'function')
   return loaded
-}
-
-function createFakeReact(states) {
-  let hookIndex = 0
-  return {
-    createElement: (...args) => ({ args }),
-    useState: (initial) => [states[hookIndex++] ?? initial, () => {}],
-    useCallback: (fn) => fn,
-    useEffect: () => {},
-    useRef: (initial) => ({ current: initial }),
-  }
-}
-
-function collectTexts(node, out = []) {
-  if (typeof node === 'string' || typeof node === 'number') out.push(String(node))
-  else if (Array.isArray(node)) node.forEach((n) => collectTexts(n, out))
-  else if (node && typeof node === 'object' && Array.isArray(node.args)) node.args.slice(2).forEach((n) => collectTexts(n, out))
-  return out
 }
 
 function createLocaleService(locale = 'zh') {
@@ -70,21 +53,309 @@ function createSlotContext(localeService) {
   return { ctx, getSlot: (name) => slots.get(name), cleanup: () => effectCleanup?.() }
 }
 
-const STATUS = {
-  hasAccount: true,
-  config: {},
-  circuit: { open: false },
-  readings: {},
-  pool: [],
-  modelCount: 23,
-  models: [{ name: '快速' }, { name: '专家' }, { name: '自动' }],
+function sameDeps(a, b) {
+  if (!a || !b || a.length !== b.length) return false
+  for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false
+  return true
+}
+
+/** Small synchronous React hook renderer: components render into host nodes, effects run after commit. */
+function createRenderer() {
+  const roots = new Map()
+  let activeInst = null
+  let activeInstances = null
+  let hookIndex = 0
+  let pendingEffects = []
+  let seen = null
+  const React = {
+    createElement(type, props, ...children) { return { el: true, type, props: props || {}, children } },
+    useState(initial) {
+      const inst = activeInst
+      const i = hookIndex++
+      if (!(i in inst.states)) inst.states[i] = typeof initial === 'function' ? initial() : initial
+      return [inst.states[i], (value) => { inst.states[i] = typeof value === 'function' ? value(inst.states[i]) : value }]
+    },
+    useRef(initial) {
+      const inst = activeInst
+      const i = hookIndex++
+      if (!(i in inst.refs)) inst.refs[i] = { current: initial }
+      return inst.refs[i]
+    },
+    useCallback(fn, deps) {
+      const inst = activeInst
+      const i = hookIndex++
+      const prev = inst.callbacks[i]
+      if (prev && sameDeps(prev.deps, deps)) return prev.fn
+      inst.callbacks[i] = { fn, deps }
+      return fn
+    },
+    useEffect(fn, deps) {
+      const inst = activeInst
+      const i = hookIndex++
+      const prev = inst.effects[i]
+      if (!prev || !sameDeps(prev.deps, deps)) {
+        inst.effects[i] = { fn, deps, cleanup: prev ? prev.cleanup : undefined }
+        pendingEffects.push({ inst, i })
+      }
+    },
+  }
+
+  function expand(node) {
+    if (node === null || node === undefined || typeof node === 'boolean') return null
+    if (typeof node === 'string' || typeof node === 'number') return node
+    if (Array.isArray(node)) return node.map(expand).filter((item) => item !== null)
+    if (!node || !node.el) return node
+    const { type, props, children } = node
+    if (typeof type === 'function') {
+      let inst = activeInstances.get(type)
+      if (!inst) { inst = { states: [], refs: [], callbacks: [], effects: [] }; activeInstances.set(type, inst) }
+      seen.add(type)
+      const previousInst = activeInst
+      const previousHook = hookIndex
+      activeInst = inst
+      hookIndex = 0
+      let output
+      try {
+        output = type({ ...props, children: children.length > 1 ? children : children[0] })
+      } finally {
+        activeInst = previousInst
+        hookIndex = previousHook
+      }
+      return expand(output)
+    }
+    const flat = []
+    const add = (child) => {
+      if (Array.isArray(child)) child.forEach(add)
+      else if (child !== null && child !== undefined && child !== false && child !== true) flat.push(expand(child))
+    }
+    children.forEach(add)
+    return { tag: type, props, children: flat }
+  }
+
+  function render(rootId, component, props = {}) {
+    let root = roots.get(rootId)
+    if (!root) { root = { instances: new Map() }; roots.set(rootId, root) }
+    activeInstances = root.instances
+    seen = new Set()
+    pendingEffects = []
+    const tree = expand(React.createElement(component, props))
+    for (const [type, inst] of [...root.instances]) {
+      if (seen.has(type)) continue
+      for (const effect of inst.effects) {
+        if (effect && typeof effect.cleanup === 'function') { try { effect.cleanup() } catch { /* ignore */ } effect.cleanup = undefined }
+      }
+      root.instances.delete(type)
+    }
+    for (const { inst, i } of pendingEffects) {
+      const effect = inst.effects[i]
+      if (!effect) continue
+      if (typeof effect.cleanup === 'function') { try { effect.cleanup() } catch { /* ignore */ } effect.cleanup = undefined }
+      const cleanup = effect.fn()
+      effect.cleanup = typeof cleanup === 'function' ? cleanup : undefined
+    }
+    pendingEffects = []
+    activeInstances = null
+    seen = null
+    return tree
+  }
+
+  function unmount(rootId) {
+    const root = roots.get(rootId)
+    if (!root) return
+    for (const inst of root.instances.values()) {
+      for (const effect of inst.effects) {
+        if (effect && typeof effect.cleanup === 'function') { try { effect.cleanup() } catch { /* ignore */ } effect.cleanup = undefined }
+      }
+    }
+    roots.delete(rootId)
+  }
+
+  return { React, render, unmount }
+}
+
+function collectTexts(node, out = []) {
+  if (node === null || node === undefined || typeof node === 'boolean') return out
+  if (typeof node === 'string' || typeof node === 'number') { out.push(String(node)); return out }
+  if (Array.isArray(node)) { node.forEach((child) => collectTexts(child, out)); return out }
+  if (node.children) node.children.forEach((child) => collectTexts(child, out))
+  return out
+}
+
+function textOf(node) { return collectTexts(node).join(' ') }
+
+function findHost(node, predicate, out = []) {
+  if (!node || Array.isArray(node) || typeof node !== 'object') return out
+  if (node.tag && predicate(node)) out.push(node)
+  if (node.children) for (const child of node.children) findHost(child, predicate, out)
+  return out
+}
+
+function countNodes(node) {
+  if (!node || Array.isArray(node) || typeof node !== 'object') return 0
+  let count = node.tag ? 1 : 0
+  if (node.children) for (const child of node.children) count += countNodes(child)
+  return count
+}
+
+function deepestWithText(tree, tag, text) {
+  const nodes = findHost(tree, (node) => node.tag === tag && textOf(node).includes(text)
+    && (findHost(node, (child) => child.tag === 'input' || child.tag === 'select').length > 0))
+  nodes.sort((a, b) => countNodes(a) - countNodes(b))
+  return nodes[0]
+}
+
+function findButton(tree, label) {
+  return findHost(tree, (node) => node.tag === 'button' && textOf(node).includes(label))[0]
+}
+
+function tab(tree, label) {
+  return findHost(tree, (node) => node.tag === 'button' && node.props.role === 'tab' && textOf(node).includes(label))[0]
+}
+
+const sleepTick = () => new Promise((resolve) => setImmediate(resolve))
+async function flush(rounds = 4) { for (let i = 0; i < rounds; i++) await sleepTick() }
+
+function makeWindow() {
+  const listeners = new Map()
+  class FakeCustomEvent {
+    constructor(type, options) { this.type = type; this.detail = options?.detail }
+  }
+  return {
+    CustomEvent: FakeCustomEvent,
+    addEventListener(type, fn) { listeners.set(type, fn) },
+    removeEventListener(type) { listeners.delete(type) },
+    dispatchEvent(ev) { listeners.get(ev.type)?.(ev) },
+  }
+}
+
+function makeFixtures() {
+  const status = {
+    hasAccount: true,
+    config: {
+      maxConcurrent: 1, minIntervalMs: 1500, jitterMs: 500, idleTimeoutSeconds: 45, requestTimeoutSeconds: 120,
+      defaultEffort: 'medium', deepThink: false, autoRelayFallback: true, estimateUsage: true,
+    },
+    circuit: { open: false }, readings: {
+      quota: { value: { remainingAmount: '88', windows: [{}, {}] } },
+      points: { value: { count: 4 } },
+    },
+    pool: [{ id: 'abcd1234efgh', source: 'web' }],
+    modelCount: 2,
+    models: [{ name: 'Alpha' }, { name: 'Beta' }],
+  }
+  const models = {
+    ok: true,
+    provider: 'doubaowork-v2',
+    catalog: [
+      { key: 'alpha', name: 'Alpha', window: 128000, rateText: 'fast', levels: ['low', 'medium', 'high'], defaultEffort: 'high' },
+      { key: 'beta', name: 'Beta', window: 0, rateText: '', levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
+    ],
+    effective: {
+      alpha: { key: 'alpha', visible: true, supportsImages: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+      beta: { key: 'beta', visible: true, supportsImages: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
+    },
+    globalDefaultEffort: 'medium',
+  }
+  const diagnostics = {
+    ok: true, provider: 'doubaowork-v2', version: '0.1.0', registered: true,
+    hasAccount: true, identity: { ok: true },
+    channel: { started: 3, completed: 2, queued: 1, busyRefusals: 0, throttledMs: 1500 },
+    circuit: { open: false }, relay: { available: false, hasBrowser: true, hasCookies: false },
+    lastTurn: { account: 'abcd1234', transport: 'direct', continuation: true, bytes: 42, ttftMs: 100, totalMs: 250, reason: 'stop' },
+    sessions: { active: 2 },
+    config: status.config,
+    readings: {
+      quota: { value: {}, error: '', at: 1700000000000 },
+      points: { value: null, error: '读取点数失败', at: 0 },
+      menu: { value: [{ key: 'alpha' }], error: '', at: 1700000000000 },
+    },
+  }
+  const version = {
+    ok: true, plugin: 'dsh-connect-doubaowork', version: '0.1.0', provider: 'doubaowork-v2', apiPrefix: API,
+    capabilities: ['auth.browser', 'auth.import-existing', 'pool', 'readings', 'relay.cdp-fallback', 'continuation.incremental', 'tools.bridged', 'model.preferences', 'diagnostics', 'sdk.info'],
+  }
+  return { status, models, diagnostics, version }
+}
+
+async function withClient(locale, options, run) {
+  const fixtures = makeFixtures()
+  const calls = []
+  const fakeWindow = makeWindow()
+  const respond = (data, status = 200) => ({ status, text: async () => JSON.stringify(data) })
+  const fetchImpl = async (url, opts = {}) => {
+    const method = opts.method || 'GET'
+    const body = opts.body ? JSON.parse(opts.body) : undefined
+    const suffix = String(url).replace(API, '')
+    calls.push({ suffix, method, body })
+    if (options?.fetch) {
+      const handled = await options.fetch({ suffix, method, body, fixtures, calls })
+      if (handled) return handled
+    }
+    if (suffix === '/status') return respond(fixtures.status)
+    if (suffix === '/models') return respond({ ok: true, provider: fixtures.models.provider, ...fixtures.models })
+    if (suffix === '/model-preferences' && method === 'POST') {
+      fixtures.models.effective[body.key] = { key: body.key, ...body.preference }
+      return respond({ ok: true, provider: fixtures.models.provider, ...fixtures.models })
+    }
+    if (suffix === '/settings' && method === 'POST') {
+      fixtures.status.config = { ...fixtures.status.config, ...body }
+      if (body.defaultEffort) {
+        fixtures.models.globalDefaultEffort = body.defaultEffort
+        fixtures.models.effective.beta = { ...fixtures.models.effective.beta, defaultEffort: body.defaultEffort }
+      }
+      return respond({ ok: true, config: fixtures.status.config })
+    }
+    if (suffix === '/diagnostics') return respond(fixtures.diagnostics)
+    if (suffix === '/version') return respond(fixtures.version)
+    if (suffix === '/circuit/resume' && method === 'POST') {
+      fixtures.diagnostics.circuit = { open: false }
+      return respond({ ok: true, resumed: 'default' })
+    }
+    if (suffix === '/readings/points' && method === 'GET') return respond({ ok: true, reading: { value: { count: 4, pointsCount: 4, connectorsCount: 0 }, error: '' } })
+    if (suffix === '/readings/menu' && method === 'POST') return respond({ ok: true, kind: 'menu', value: [] })
+    return respond({ ok: true })
+  }
+  const prev = { window: globalThis.window, fetch: globalThis.fetch }
+  globalThis.window = fakeWindow
+  globalThis.fetch = fetchImpl
+  try {
+    const loaded = loadClientModule()
+    const renderer = createRenderer()
+    const plugin = loaded.factory((id) => {
+      if (id === 'react') return renderer.React
+      throw new Error('unexpected require: ' + id)
+    })
+    const localeService = createLocaleService(locale)
+    const { ctx, getSlot, cleanup } = createSlotContext(localeService)
+    plugin.apply(ctx)
+    const settingsSlot = getSlot('settings.section')
+    const renderSettings = () => renderer.render('settings', settingsSlot.component, settingsSlot.meta.inject())
+    const switchTo = async (label) => {
+      let tree = renderSettings()
+      const button = tab(tree, label)
+      assert.ok(button, 'tab not found: ' + label)
+      button.props.onClick()
+      tree = renderSettings()
+      await flush()
+      return renderSettings()
+    }
+    try {
+      await run({ fixtures, calls, renderer, renderSettings, switchTo, localeService, settingsSlot })
+    } finally {
+      renderer.unmount('settings')
+      cleanup()
+    }
+  } finally {
+    globalThis.window = prev.window
+    globalThis.fetch = prev.fetch
+  }
 }
 
 test('client.js loads via window.__ModuleLoader__ and registers localized settings.section', () => {
   const loaded = loadClientModule()
   const locale = createLocaleService('zh')
   const plugin = loaded.factory((id) => {
-    if (id === 'react') return createFakeReact([])
+    if (id === 'react') return createRenderer().React
     throw new Error('unexpected require: ' + id)
   })
   assert.equal(plugin.name, 'dsh-connect-doubaowork-client')
@@ -104,182 +375,211 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
   assert.equal(locale.registered.zh.cookieHint, undefined)
   assert.equal(locale.registered.en.saveCookie, undefined)
   assert.equal(typeof slot.component, 'function')
-  const capsule = getSlot('conversation.composer.dock')
-  assert.ok(capsule, 'conversation.composer.dock capsule was not registered')
-  assert.equal(capsule.meta.id, 'dsh-connect-doubaowork-points')
-  assert.equal(capsule.meta.locale, 'dsh-connect-doubaowork')
-  assert.equal(capsule.meta.label(), '豆包积分')
-  assert.equal(locale.registered.en.pointsCapsule, 'Doubao points')
+  assert.equal(getSlot('conversation.composer.dock'), undefined, 'removed capsule must not register a composer slot')
+  assert.equal(locale.registered.en.pointsCapsule, undefined)
+  assert.equal(locale.registered.zh.pointsCapsule, undefined)
   cleanup()
 })
 
-test('settings card shows localized copy and full modelCount in both locales', () => {
-  const loaded = loadClientModule()
-  for (const [localeId, expected] of [
-    ['zh', '模型目录：23 个（快速 / 专家 / 自动…）'],
-    ['en', 'Model catalog: 23 (快速 / 专家 / 自动…)'],
+test('settings page exposes five localized tabs and keeps account functions under Account', async () => {
+  for (const [localeId, labels, expected] of [
+    ['zh', ['账号', '模型', '能力', '诊断', 'SDK'], {
+      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '只读额度与点数',
+      models: '支持图片', diagnostics: '上一轮请求', sdk: 'CLI 命令', imageNotice: '仅向宿主声明模型能力',
+    }],
+    ['en', ['Account', 'Models', 'Capabilities', 'Diagnostics', 'SDK'], {
+      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Read-only quota and points',
+      models: 'Allow image attachments', diagnostics: 'Last request', sdk: 'CLI commands', imageNotice: 'only declares model capability',
+    }],
   ]) {
-    const locale = createLocaleService(localeId)
-    const states = [STATUS, '', null, '', 'web', { status: 'idle', error: '' }]
-    const plugin = loaded.factory((id) => {
-      if (id === 'react') return createFakeReact(states)
-      throw new Error('unexpected require: ' + id)
+    await withClient(localeId, null, async ({ renderSettings, switchTo }) => {
+      let tree = renderSettings()
+      const tabs = findHost(tree, (node) => node.props.role === 'tab')
+      assert.deepEqual(tabs.map((node) => textOf(node)), labels)
+      assert.equal(tabs[0].props['aria-selected'], 'true')
+      assert.equal(tabs[1].props['aria-selected'], 'false')
+      assert.ok(findHost(tree, (node) => node.props.role === 'tablist')[0].props['aria-label'])
+      await flush()
+      tree = renderSettings()
+      let text = textOf(tree)
+      assert.ok(text.includes(expected.login), localeId + ': ' + text.slice(0, 300))
+      assert.ok(text.includes(expected.browser))
+      assert.ok(text.includes(expected.pool))
+      assert.ok(text.includes(expected.quota))
+      assert.equal(findHost(tree, (node) => node.tag === 'input' && node.props.type === 'checkbox').length, 0, 'Account must not render the retired capsule toggle')
+      assert.equal(text.includes(localeId === 'zh' ? '积分胶囊' : 'points capsule'), false)
+      assert.equal(text.includes(expected.diagnostics), false, 'diagnostics content must not render in Account')
+      assert.equal(text.includes(expected.sdk), false, 'SDK content must not render in Account')
+      assert.equal(text.includes(expected.models), false, 'Models content must not render in Account')
+
+      tree = await switchTo(labels[1])
+      text = textOf(tree)
+      assert.ok(text.includes('Alpha') && text.includes('Beta'))
+      assert.ok(text.includes(expected.models))
+      assert.ok(text.includes(expected.imageNotice))
+      assert.ok(findHost(tree, (node) => node.props.role === 'tabpanel').length === 1)
+      assert.equal(text.includes(expected.login), false, 'Account content must not render in Models')
+
+      tree = await switchTo(labels[2])
+      text = textOf(tree)
+      assert.ok(text.includes(localeId === 'zh' ? '已接入能力' : 'Implemented capabilities'))
+      assert.ok(text.includes(localeId === 'zh' ? '浏览器扫码登录' : 'Browser QR sign-in'))
+      assert.ok(text.includes(localeId === 'zh' ? '没有实际的图片上传' : 'no actual image upload'))
+
+      tree = await switchTo(labels[3])
+      text = textOf(tree)
+      assert.ok(text.includes(expected.diagnostics))
+      assert.ok(text.includes(localeId === 'zh' ? '解除本地风控熔断' : 'Resume local risk circuit'))
+      assert.ok(text.includes('direct'))
+      assert.ok(text.includes(localeId === 'zh' ? '真增量续接' : 'incremental continuation'))
+      assert.ok(text.includes('读取点数失败'))
+
+      tree = await switchTo(labels[4])
+      text = textOf(tree)
+      assert.ok(text.includes(expected.sdk))
+      assert.ok(text.includes('doubaowork-v2'))
+      assert.ok(text.includes('/model-preferences'))
+      assert.ok(text.includes('node scripts/capture-identity.mjs --login'))
+      assert.equal(text.includes('sessionid'), false)
     })
-    const { ctx, getSlot, cleanup } = createSlotContext(locale)
-    plugin.apply(ctx)
-    const slot = getSlot('settings.section')
-    assert.equal(slot.meta.label(), localeId === 'zh' ? '豆包工作' : 'Doubao Work')
-    const settingsNode = slot.component(slot.meta.inject())
-    const texts = collectTexts(settingsNode)
-    assert.ok(texts.some((t) => t.includes(expected)), `${localeId}: ${texts.join(' | ')}`)
-    assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '账号登录与身份认证' : 'Account sign-in and identity')))
-    assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '解除本地风控熔断' : 'Resume local risk circuit')))
-    assert.equal(texts.some((t) => t.includes('sessionid=...') || t.includes(localeId === 'zh' ? '保存 Cookie 登录' : 'Save Cookie sign-in')), false)
-    const capsulePlugin = loaded.factory((id) => {
-      if (id === 'react') return createFakeReact([])
-      throw new Error('unexpected require: ' + id)
-    })
-    const capsuleEnv = createSlotContext(locale)
-    capsulePlugin.apply(capsuleEnv.ctx)
-    const capsule = capsuleEnv.getSlot('conversation.composer.dock')
-    const capsuleTexts = collectTexts(capsule.component(capsule.meta.inject()))
-    assert.ok(capsuleTexts.some((t) => t.includes(localeId === 'zh' ? '豆包积分：未刷新' : 'Doubao points: unavailable')), capsuleTexts.join(' | '))
-    const checkbox = collectNodes(settingsNode, 'input').find((n) => n.args[1]?.type === 'checkbox')
-    assert.ok(checkbox, localeId + ': settings capsule toggle checkbox missing')
-    assert.equal(checkbox.args[1].checked, true)
-    assert.equal(checkbox.args[1].disabled, false)
   }
 })
 
-function collectNodes(node, tag, out = []) {
-  if (!node || typeof node !== 'object') return out
-  if (Array.isArray(node)) { node.forEach((n) => collectNodes(n, tag, out)); return out }
-  if (Array.isArray(node.args) && node.args[0] === tag) out.push(node)
-  if (Array.isArray(node.args)) node.args.slice(2).forEach((n) => collectNodes(n, tag, out))
-  return out
-}
+test('Models tab persists visibility, image declaration, efforts and default via /model-preferences', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    assert.ok(row, 'alpha model row missing')
+    let checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, true, true, true])
+    assert.ok(textOf(row).includes('支持图片'))
+    assert.ok(textOf(row).includes('仅声明'))
+    const imageLabel = findHost(row, (n) => n.tag === 'label' && textOf(n).includes('支持图片'))[0]
+    assert.equal(imageLabel.props.title, '仅能力声明，当前不发送图片')
+    assert.ok(textOf(tree).includes('图片不会被上传'))
 
-test('points capsule exposes reading error in tooltip without leaking sensitive text', () => {
-  const loaded = loadClientModule()
-  const locale = createLocaleService('zh')
-  const states = [true, null, '读取点数失败：HTTP 403']
-  const plugin = loaded.factory((id) => {
-    if (id === 'react') return createFakeReact(states)
-    throw new Error('unexpected require: ' + id)
+    // Hide alpha; beta remains the only visible model and its visibility checkbox must lock.
+    checkboxes[0].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    let post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.deepEqual(post.body, { key: 'alpha', preference: { visible: false, supportsImages: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[0].props.checked, false)
+    const betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    const betaVisible = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0]
+    assert.equal(betaVisible.props.checked, true)
+    assert.equal(betaVisible.props.disabled, true)
+
+    // Enable image declaration on alpha.
+    checkboxes[1].props.onChange({ target: { checked: true } })
+    await flush()
+    tree = renderSettings()
+    post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.equal(post.body.key, 'alpha')
+    assert.equal(post.body.preference.supportsImages, true)
+    assert.equal(post.body.preference.visible, false)
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[1].props.checked, true)
+
+    // Disable high (current default) from alpha's allowed efforts; default must fall back to low.
+    checkboxes[4].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.deepEqual(post.body.preference, { visible: false, supportsImages: true, efforts: ['low', 'medium'], defaultEffort: 'low' })
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.deepEqual(checkboxes.slice(2).map((n) => n.props.checked), [true, true, false])
+    const select = findHost(row, (node) => node.tag === 'select')[0]
+    assert.equal(select.props.value, 'low')
+    assert.deepEqual(findHost(select, (n) => n.tag === 'option').map((n) => n.props.value), ['low', 'medium'])
+
+    // Change alpha's default explicitly via the select.
+    select.props.onChange({ target: { value: 'medium' } })
+    await flush()
+    post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.equal(post.body.preference.defaultEffort, 'medium')
+    // Uncheck medium: only low remains, so its checkbox must lock.
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    checkboxes[3].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[2].props.checked, true)
+    assert.equal(checkboxes[2].props.disabled, true)
+    assert.equal(checkboxes[3].props.checked, false)
+    assert.equal(checkboxes[3].props.disabled, false)
   })
-  const { ctx, getSlot } = createSlotContext(locale)
-  plugin.apply(ctx)
-  const capsule = getSlot('conversation.composer.dock')
-  const node = capsule.component(capsule.meta.inject())
-  assert.equal(collectTexts(node)[0], '豆包积分：未刷新')
-  assert.match(node.args[1].title, /豆包积分：读取点数失败：HTTP 403/)
 })
 
-test('points capsule renders nothing when disabled in settings', () => {
-  const loaded = loadClientModule()
-  const locale = createLocaleService('zh')
-  const states = [false, null, '']
-  const plugin = loaded.factory((id) => {
-    if (id === 'react') return createFakeReact(states)
-    throw new Error('unexpected require: ' + id)
+test('Models tab updates the global fallback default and refreshes catalog', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    const globalSelect = findHost(tree, (n) => n.tag === 'select')[0]
+    assert.equal(globalSelect.props.value, 'medium')
+    globalSelect.props.onChange({ target: { value: 'high' } })
+    await flush()
+    const setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
+    assert.deepEqual(setting.body, { defaultEffort: 'high' })
+    tree = renderSettings()
+    assert.equal(findHost(tree, (n) => n.tag === 'select')[0].props.value, 'high')
+
+    const refresh = findButton(tree, '刷新模型目录')
+    refresh.props.onClick()
+    await flush()
+    assert.ok(calls.some((c) => c.suffix === '/readings/menu' && c.method === 'POST' && c.body.force === true))
   })
-  const { ctx, getSlot } = createSlotContext(locale)
-  plugin.apply(ctx)
-  const capsule = getSlot('conversation.composer.dock')
-  assert.equal(capsule.component(capsule.meta.inject()), null)
 })
 
-test('settings toggle persists via /settings and immediately hides the capsule', async () => {
-  const hooks = { byComponent: new Map(), current: null, effects: [], index: 0, listeners: new Map() }
-  const react = {
-    createElement: (...args) => ({ args }),
-    useState(initial) {
-      const slot = hooks.current
-      const i = hooks.index++
-      if (!(i in slot.states)) slot.states[i] = initial
-      return [slot.states[i], (v) => { slot.states[i] = typeof v === 'function' ? v(slot.states[i]) : v }]
-    },
-    useRef(initial) {
-      const slot = hooks.current
-      const i = hooks.index++
-      if (!(i in slot.refs)) slot.refs[i] = { current: initial }
-      return slot.refs[i]
-    },
-    useEffect(fn) { hooks.effects.push(fn) },
-    useCallback(fn) { return fn },
-  }
-  let capsuleEnabled = true
-  const calls = []
-  const fetchImpl = async (url, opts = {}) => {
-    calls.push({ url, method: opts.method || 'GET', body: opts.body ? JSON.parse(opts.body) : undefined })
-    if (url.endsWith('/status')) return { status: 200, text: async () => JSON.stringify({ ok: true, config: { showPointsCapsule: capsuleEnabled } }) }
-    if (url.endsWith('/settings')) {
-      capsuleEnabled = JSON.parse(opts.body).showPointsCapsule
-      return { status: 200, text: async () => JSON.stringify({ ok: true, config: { showPointsCapsule: capsuleEnabled } }) }
-    }
-    return { status: 200, text: async () => JSON.stringify({ ok: true, reading: { value: { count: 4, pointsCount: 4, connectorsCount: 0 }, error: '' } }) }
-  }
-  class FakeCustomEvent {
-    constructor(type, options) { this.type = type; this.detail = options?.detail }
-  }
-  const fakeWindow = {
-    CustomEvent: FakeCustomEvent,
-    addEventListener(type, fn) { hooks.listeners.set(type, fn) },
-    removeEventListener(type) { hooks.listeners.delete(type) },
-    dispatchEvent(ev) { hooks.listeners.get(ev.type)?.(ev) },
-  }
-  const prev = { window: globalThis.window, fetch: globalThis.fetch }
-  globalThis.window = fakeWindow
-  globalThis.fetch = fetchImpl
-  let cleanups = []
-  let slotCleanup = null
-  try {
-    const loaded = loadClientModule()
-    const plugin = loaded.factory((id) => {
-      if (id === 'react') return react
-      throw new Error('unexpected require: ' + id)
-    })
-    const locale = createLocaleService('zh')
-    const { ctx, getSlot, cleanup } = createSlotContext(locale)
-    slotCleanup = cleanup
-    plugin.apply(ctx)
-    const settingsSlot = getSlot('settings.section')
-    const capsuleSlot = getSlot('conversation.composer.dock')
-    const render = (component, props) => {
-      let slot = hooks.byComponent.get(component)
-      if (!slot) { slot = { states: [], refs: [] }; hooks.byComponent.set(component, slot) }
-      hooks.current = slot
-      hooks.index = 0
-      return component(props)
-    }
+test('Capabilities toggles, diagnostics actions and SDK reference work in their own tabs', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('能力')
+    let text = textOf(tree)
+    assert.ok(text.includes('深度思考'))
+    assert.ok(text.includes('估算用量'))
+    const deepLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('深度思考'))[0]
+    const deepToggle = findHost(deepLabel, (n) => n.tag === 'input')[0]
+    assert.equal(deepToggle.props.checked, false)
+    deepToggle.props.onChange({ target: { checked: true } })
+    await flush()
+    let setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
+    assert.deepEqual(setting.body, { deepThink: true })
+    tree = renderSettings()
+    const updatedDeep = findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('深度思考'))[0], (n) => n.tag === 'input')[0]
+    assert.equal(updatedDeep.props.checked, true)
 
-    render(settingsSlot.component, settingsSlot.meta.inject())
-    const initialCapsule = render(capsuleSlot.component, capsuleSlot.meta.inject())
-    assert.equal(collectTexts(initialCapsule)[0], '豆包积分：未刷新')
-    cleanups = hooks.effects.map((fn) => fn())
-    hooks.effects.length = 0
-    await new Promise((r) => setImmediate(r))
-    assert.equal(collectTexts(render(capsuleSlot.component, capsuleSlot.meta.inject()))[0], '豆包积分 4')
-    const initialSettings = render(settingsSlot.component, settingsSlot.meta.inject())
+    tree = await switchTo('诊断')
+    text = textOf(tree)
+    assert.ok(text.includes('Provider doubaowork-v2'))
+    assert.ok(text.includes('运行 3'))
+    assert.ok(text.includes('总耗时 250ms'))
+    assert.ok(text.includes('读取点数失败'))
+    const resume = findButton(tree, '解除本地风控熔断')
+    resume.props.onClick()
+    await flush()
+    assert.ok(calls.some((c) => c.suffix === '/circuit/resume' && c.method === 'POST'))
+    tree = renderSettings()
+    assert.ok(textOf(tree).includes('已完成'))
 
-    const checkbox = collectNodes(initialSettings, 'input').find((n) => n.args[1]?.type === 'checkbox')
-    assert.equal(checkbox.args[1].checked, true)
-    checkbox.args[1].onChange()
-    await new Promise((r) => setImmediate(r))
-    await new Promise((r) => setImmediate(r))
-
-    const settingCall = calls.find((c) => c.url.endsWith('/settings'))
-    assert.equal(settingCall.method, 'POST')
-    assert.deepEqual(settingCall.body, { showPointsCapsule: false })
-    assert.equal(render(capsuleSlot.component, capsuleSlot.meta.inject()), null)
-    await new Promise((r) => setImmediate(r))
-    const updatedSettings = render(settingsSlot.component, settingsSlot.meta.inject())
-    const updatedCheckbox = collectNodes(updatedSettings, 'input').find((n) => n.args[1]?.type === 'checkbox')
-    assert.equal(updatedCheckbox.args[1].checked, false)
-  } finally {
-    for (const dispose of cleanups) dispose?.()
-    slotCleanup?.()
-    globalThis.window = prev.window
-    globalThis.fetch = prev.fetch
-  }
+    tree = await switchTo('SDK')
+    text = textOf(tree)
+    assert.ok(text.includes('接入信息与命令参考'))
+    assert.ok(text.includes('0.1.0'))
+    assert.ok(text.includes('doubaowork-v2'))
+    assert.ok(text.includes('GET       /plugins/dsh-connect-doubaowork/models'))
+    assert.ok(text.includes('node scripts/capture-identity.mjs --status'))
+    assert.ok(text.includes('model.preferences'))
+  })
 })
