@@ -1,0 +1,13 @@
+plugins:
+  - name: dsh-connect-doubaowork
+    package: dsh-connect-doubaowork
+    config:
+      maxConcurrent: 1
+      minIntervalMs: 1500
+      jitterMs: 500
+      idleTimeoutSeconds: 45
+      requestTimeoutSeconds: 120
+      riskCooldownMinutes: 60
+      autoRelayFallback: true
+      deepThink: false
+      defaultEffort: medium

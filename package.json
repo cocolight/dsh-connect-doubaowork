@@ -1,0 +1,45 @@
+{
+  "name": "dsh-connect-doubaowork",
+  "displayName": "dsh-connect-doubaowork",
+  "description": "把本机豆包工作模型接入 DeepSeek Harness：同源身份绑定、直连快轨 + CDP 中继兜底、真增量续接、terminated 重试与 710022004 风控熔断。",
+  "version": "0.1.0",
+  "type": "module",
+  "main": "./index.js",
+  "exports": {
+    ".": "./index.js",
+    "./cordis.patch.yml": "./cordis.patch.yml",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.js",
+    "lib",
+    "cordis.patch.yml",
+    "README.md",
+    "LICENSE"
+  ],
+  "scripts": {
+    "test": "node --test",
+    "check:pii": "node scripts/check-pii.mjs",
+    "check": "node scripts/check-pii.mjs && node --test"
+  },
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/cocolight/dsh-connect-doubaowork.git"
+  },
+  "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "doubao",
+    "doubao-work"
+  ],
+  "engines": {
+    "node": ">=20.0.0",
+    "dsh": ">=0.3.0-rc.1"
+  }
+}

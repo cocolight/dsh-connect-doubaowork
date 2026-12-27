@@ -1,0 +1,21 @@
+# Dependencies & logs
+node_modules/
+*.log
+relay-debug.log
+
+# Credentials & local state (never commit)
+*.dpapi
+*.key
+credentials*.json
+fingerprint*.json
+*-state.json
+*-circuit.json
+doubao-browser-profile/
+.env
+.env.*
+
+# OS & editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
