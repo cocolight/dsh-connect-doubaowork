@@ -230,7 +230,15 @@ export function apply(ctx, rawConfig = {}) {
         const state = await store.read()
         const acc = activeAccountOf(state)
         const id = acc ? accountIdOf(acc) : 'default'
-        const snap = readingSnapshot(id)[kind] || null
+        let snap = readingSnapshot(id)[kind] || null
+        if (!snap && acc) {
+          try {
+            const result = await doRead(kind, false)
+            snap = { value: result.value, error: '', at: Date.now() }
+          } catch (err) {
+            snap = { value: null, error: err?.message ?? String(err), at: 0 }
+          }
+        }
         return json(res, 200, { ok: true, accountId: id, reading: snap })
       }
       if (method === 'POST') {

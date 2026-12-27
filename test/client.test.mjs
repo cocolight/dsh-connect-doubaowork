@@ -54,17 +54,17 @@ function createLocaleService(locale = 'zh') {
 }
 
 function createSlotContext(localeService) {
-  let registeredSlot = null
+  const slots = new Map()
   let effectCleanup = null
   const ctx = {
     locale: localeService,
     slots: {
-      register(meta, component) { registeredSlot = { meta, component }; return () => {} },
+      register(meta, component) { slots.set(meta.name, { meta, component }); return () => {} },
       inject(name, fn) { fn(); return () => {} },
     },
     effect(fn) { effectCleanup = fn(); return () => {} },
   }
-  return { ctx, getSlot: () => registeredSlot, cleanup: () => effectCleanup?.() }
+  return { ctx, getSlot: (name) => slots.get(name), cleanup: () => effectCleanup?.() }
 }
 
 const STATUS = {
@@ -89,7 +89,7 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
 
   const { ctx, getSlot, cleanup } = createSlotContext(locale)
   plugin.apply(ctx)
-  const slot = getSlot()
+  const slot = getSlot('settings.section')
   assert.ok(slot, 'settings.section was not registered')
   assert.equal(slot.meta.name, 'settings.section')
   assert.equal(slot.meta.id, 'dsh-connect-doubaowork')
@@ -101,6 +101,12 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
   assert.equal(locale.registered.zh.cookieHint, undefined)
   assert.equal(locale.registered.en.saveCookie, undefined)
   assert.equal(typeof slot.component, 'function')
+  const capsule = getSlot('conversation.composer.dock')
+  assert.ok(capsule, 'conversation.composer.dock capsule was not registered')
+  assert.equal(capsule.meta.id, 'dsh-connect-doubaowork-points')
+  assert.equal(capsule.meta.locale, 'dsh-connect-doubaowork')
+  assert.equal(capsule.meta.label(), '豆包积分')
+  assert.equal(locale.registered.en.pointsCapsule, 'Doubao points')
   cleanup()
 })
 
@@ -118,12 +124,21 @@ test('settings card shows localized copy and full modelCount in both locales', (
     })
     const { ctx, getSlot } = createSlotContext(locale)
     plugin.apply(ctx)
-    const slot = getSlot()
+    const slot = getSlot('settings.section')
     assert.equal(slot.meta.label(), localeId === 'zh' ? '豆包工作' : 'Doubao Work')
     const texts = collectTexts(slot.component(slot.meta.inject()))
     assert.ok(texts.some((t) => t.includes(expected)), `${localeId}: ${texts.join(' | ')}`)
     assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '账号登录与身份认证' : 'Account sign-in and identity')))
     assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '解除本地风控熔断' : 'Resume local risk circuit')))
     assert.equal(texts.some((t) => t.includes('sessionid=...') || t.includes(localeId === 'zh' ? '保存 Cookie 登录' : 'Save Cookie sign-in')), false)
+    const capsulePlugin = loaded.factory((id) => {
+      if (id === 'react') return createFakeReact([])
+      throw new Error('unexpected require: ' + id)
+    })
+    const capsuleEnv = createSlotContext(locale)
+    capsulePlugin.apply(capsuleEnv.ctx)
+    const capsule = capsuleEnv.getSlot('conversation.composer.dock')
+    const capsuleTexts = collectTexts(capsule.component(capsule.meta.inject()))
+    assert.ok(capsuleTexts.some((t) => t.includes(localeId === 'zh' ? '豆包积分：未刷新' : 'Doubao points: unavailable')), capsuleTexts.join(' | '))
   }
 })
