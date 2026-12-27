@@ -122,3 +122,37 @@ test('GET /status reports full modelCount while capping the models preview', asy
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('GET /readings/points lazily loads points when cache is empty', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-points-get-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const routes = new Map()
+    const plugin = apply({
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    plugin.adapter.fetchImpl = async () => new Response(JSON.stringify({
+      code: 0,
+      data: { points: [{ id: 'p1' }, { id: 'p2' }], connectors: [{ id: 'c1' }] },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })
+    const acc = accountFromPastedCookie({ cookie: 'sessionid=s9; uid_tt=100000000009' })
+    await saveCapturedAccount(acc, { store: plugin.store })
+    let text = ''
+    await routes.get(API_PREFIX + '/readings/points').handler(
+      { method: 'GET' },
+      { writeHead() {}, end(t) { text = String(t) } },
+    )
+    const body = JSON.parse(text)
+    assert.equal(body.ok, true)
+    assert.equal(body.reading.value.count, 3)
+    assert.equal(body.reading.value.pointsCount, 2)
+    assert.equal(body.reading.value.connectorsCount, 1)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

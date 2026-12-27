@@ -5,8 +5,8 @@
  * Registers a settings section card via `settings.section` slot with:
  *  - Browser QR login (launches dedicated Edge/Chrome profile, polls status)
  *  - Import from existing local fingerprint + DPAPI credential
- *  - Paste Cookie login (web / desktop same-origin source)
  *  - Account pool switch/remove + read-only quota/points/menu + circuit resume
+ * Also registers a read-only points capsule in `conversation.composer.dock`.
  * All visible copy is routed through the Client locale service.
  */
 window.__ModuleLoader__.load({
@@ -74,6 +74,9 @@ window.__ModuleLoader__.load({
       refreshing: '刷新中…',
       resumeCircuit: '解除本地风控熔断',
       refreshStatus: '刷新状态',
+      pointsCapsule: '豆包积分',
+      pointsCapsuleTitle: '豆包工作点数与技能：{count}（点数 {points} · 连接器 {connectors}）',
+      pointsCapsuleUnavailable: '豆包积分：未刷新',
       emptyResponse: '空响应（HTTP {status}）',
       legacyRouteHint: '宿主尚未加载新版插件路由（/auth/* 返回 404），请重启 DSH 后再试。',
       nonJsonResponse: '非 JSON 响应（HTTP {status}）：{snippet}',
@@ -136,6 +139,9 @@ window.__ModuleLoader__.load({
       refreshing: 'Refreshing…',
       resumeCircuit: 'Resume local risk circuit',
       refreshStatus: 'Refresh status',
+      pointsCapsule: 'Doubao points',
+      pointsCapsuleTitle: 'Doubao Work points and skills: {count} (points {points} · connectors {connectors})',
+      pointsCapsuleUnavailable: 'Doubao points: unavailable',
       emptyResponse: 'Empty response (HTTP {status})',
       legacyRouteHint: 'Host has not loaded the new plugin routes (/auth/* returned 404). Restart DSH and try again.',
       nonJsonResponse: 'Non-JSON response (HTTP {status}): {snippet}',
@@ -333,6 +339,39 @@ window.__ModuleLoader__.load({
       )
     }
 
+    const capsuleStyle = {
+      padding: '2px 8px',
+      borderRadius: 999,
+      border: '1px solid rgba(127, 127, 127, 0.35)',
+      background: 'transparent',
+      color: 'inherit',
+      fontSize: 11,
+      fontFamily: 'system-ui, sans-serif',
+    }
+
+    function PointsCapsule({ t: rawT }) {
+      const t = translate(rawT)
+      const [points, setPoints] = React.useState(null)
+      React.useEffect(() => {
+        let alive = true
+        const load = () => request('/readings/points', t).then((res) => {
+          if (!alive) return
+          const value = res && res.reading && res.reading.value
+          setPoints(value && typeof value.count === 'number' ? value : null)
+        })
+        void load()
+        const timer = setInterval(load, 60_000)
+        return () => { alive = false; clearInterval(timer) }
+      }, [])
+      if (!points) return h('span', { style: capsuleStyle, title: t('pointsCapsuleUnavailable') }, t('pointsCapsuleUnavailable'))
+      const title = t('pointsCapsuleTitle', {
+        count: points.count,
+        points: points.pointsCount ?? 0,
+        connectors: points.connectorsCount ?? 0,
+      })
+      return h('span', { style: capsuleStyle, title }, `${t('pointsCapsule')} ${points.count}`)
+    }
+
     return {
       name: 'dsh-connect-doubaowork-client',
       inject: ['slots', 'locale'],
@@ -353,6 +392,16 @@ window.__ModuleLoader__.load({
         }, SettingsSection)
         if (typeof ctx.slots.inject === 'function') disposers.push(ctx.slots.inject('settings.section', register))
         else disposers.push(register())
+        const registerCapsule = () => ctx.slots.register({
+          name: 'conversation.composer.dock',
+          id: 'dsh-connect-doubaowork-points',
+          order: 12,
+          label: () => t('pointsCapsule'),
+          locale: LOCALE_NS,
+          inject: () => ({ t: rawT }),
+        }, PointsCapsule)
+        if (typeof ctx.slots.inject === 'function') disposers.push(ctx.slots.inject('conversation.composer.dock', registerCapsule))
+        else disposers.push(registerCapsule())
         if (typeof ctx.effect === 'function') {
           ctx.effect(() => () => { for (const d of disposers) { try { d && d() } catch { /* ignore */ } } }, 'dsh-connect-doubaowork: client slots')
         }
