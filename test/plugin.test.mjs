@@ -1,7 +1,13 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 import { apply, PROVIDER, API_PREFIX } from '../index.js'
+import { accountFromPastedCookie, saveCapturedAccount } from '../lib/capture.mjs'
+import { createStateStore } from '../lib/store.mjs'
+import { accountIdOf } from '../lib/identity.mjs'
 import { relayAvailability } from '../lib/relay.mjs'
 
 test('plugin apply registers adapter on llm and exposes routes', () => {
@@ -32,4 +38,39 @@ test('relayAvailability reports missing browser/cookies cleanly', () => {
   assert.equal(st.available, false)
   assert.equal(st.hasCookies, false)
   assert.equal(st.hasBrowser, false)
+})
+
+test('GET /accounts marks the active account by id even when state.account is a parsed copy', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-accounts-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const store = createStateStore()
+    const a1 = accountFromPastedCookie({ cookie: 'sessionid=s1; uid_tt=100000000001' })
+    const a2 = accountFromPastedCookie({ cookie: 'sessionid=s2; uid_tt=100000000002' })
+    await saveCapturedAccount(a1, { store })
+    await saveCapturedAccount(a2, { store })
+    const routes = new Map()
+    apply({
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    const route = routes.get(API_PREFIX + '/accounts')
+    let status = 0
+    let text = ''
+    await route.handler(
+      { method: 'GET' },
+      { writeHead(s) { status = s }, end(t) { text = String(t) } },
+    )
+    assert.equal(status, 200)
+    const body = JSON.parse(text)
+    assert.equal(body.accounts.length, 2)
+    assert.equal(body.accounts.filter((a) => a.active).length, 1)
+    assert.equal(body.accounts.find((a) => a.active).id, accountIdOf((await store.read()).account))
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
 })

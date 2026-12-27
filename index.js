@@ -101,8 +101,9 @@ export function apply(ctx, rawConfig = {}) {
     const method = req.method || 'GET'
     if (method === 'GET') {
       const state = await store.read()
+      const activeId = activeAccountOf(state) ? accountIdOf(activeAccountOf(state)) : ''
       const list = (state.accounts ?? (state.account ? [state.account] : [])).map((a) => ({
-        id: accountIdOf(a), source: a.identity?.source ?? '', disabled: Boolean(a.disabled), active: activeAccountOf(state) === a,
+        id: accountIdOf(a), source: a.identity?.source ?? '', disabled: Boolean(a.disabled), active: activeId === accountIdOf(a),
       }))
       return json(res, 200, { ok: true, accounts: list, pool: state.pool ?? { enabled: true } })
     }

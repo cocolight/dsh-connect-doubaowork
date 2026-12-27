@@ -99,6 +99,14 @@ node scripts/relay-smoke.mjs
 - **真实直连流式对话**：`DoubaoWorkAdapter` 直连快轨成功返回 `OK`，首字 `ttftMs=1918`、总耗时 `totalMs=2211`；
 - **真实真增量续接**：第一轮发送 `bytes=553`（含 system + toolContract），第二轮 `continuation=true` 仅发送 `bytes=35`（省略 system 与 toolContract），真实豆包服务端正确续接并回复 `OK`（`ttftMs=1832`）。
 
+### 回归实测（HEAD `1c4cb7e` + `/accounts` 激活标记修复）
+
+- **本地门禁**：`npm run check` 通过（PII 扫描 + 42/42 单元测试）。
+- **只读读取**：`readPoints` 返回 `available=true`、计数 4；`readMenu` 从 `modeModelMenu/menu_item_list` 解析出 23 个模型条目，`/readings/menu` 强制刷新返回 23 条；`readQuota` 首次出现一次瞬时 `fetch failed`，复跑成功（未触发风控）。
+- **直连流式对话**：回复 `OK`，分片序列 `block-start → text-delta → block-end → usage → finish`，`ttftMs=2051`、`totalMs=2110`；`finish.reason.kind=stop`。
+- **真增量续接**：首轮 `bytes=553`（`ttftMs=2011`、`totalMs=2329`），续接轮 `bytes=35`（`ttftMs=1534`、`totalMs=1840`），两轮均回复 `OK`，未触发 `710022004` 熔断。
+- **宿主与设置卡片**：`dsh-connect-doubaowork` 在 DSH 中为 active，`settings.section` 已注册 `dsh-connect-doubaowork`；通过进程内 `apply()` 核对 `/version`、`/status`、`/panel`、`/accounts`、`/account`、`/diagnostics`、`/readings/menu` 均返回 200，设置面板 HTML 不回显 Cookie 明文。回归中发现并修复 `/accounts` 用对象引用而非账号 ID 判断 `active` 的问题（附带单元测试）。
+
 ## 安装到 DSH 插件
 
 本项目已按 DeepSeek Harness 官方插件规范实现：
