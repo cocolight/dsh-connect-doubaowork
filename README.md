@@ -165,13 +165,11 @@ node scripts/capture-identity.mjs --login
 
 ## 设置页直接登录（无需命令行）
 
-重启 DSH 后打开「设置 → 豆包工作」卡片，提供三种认证入口：
+重启 DSH 后打开「设置 → 豆包工作」卡片，提供两种认证入口：
 
 1. **唤醒浏览器扫码登录（推荐）**：点击按钮后插件会拉起专用 Edge/Chrome profile（`~/.dsh/doubaowork-browser-profile`）并打开 `https://www.doubao.com/chat/`，你在浏览器里扫码/登录即可；插件每 1.5 秒轮询登录态，检测到 `sessionid` 后自动抓取同源请求身份（UA / Referer / sec-ch-ua / query）与 Cookie 并校验落盘，卡片显示成功。
 2. **从本机已有登录态导入**：一键读取 `~/.dsh/doubao-browser-fingerprint.json` 与 DPAPI 加密的 `~/.dsh/doubao-credentials-browser.dpapi` 并导入（等价 CLI 的 `--import-existing`）。
-3. **粘贴 Cookie 登录**：粘贴已登录豆包页面的 Cookie（至少含 `sessionid`），选择 `web` 或 `desktop` 同源身份后保存。
-
-登录成功后账号会自动加入账号池，卡片支持切换当前账号、移除账号、刷新只读额度/点数/模型目录与解除本地熔断；页面不会回显任何 Cookie 明文。对应宿主路由：`/auth/browser/start`、`/auth/browser/status`、`/auth/browser/cancel`、`/auth/cookie`、`/auth/import-existing`。
+登录成功后账号会自动加入账号池，卡片支持切换当前账号、移除账号、刷新只读额度/点数/模型目录与解除本地熔断；页面不会回显任何 Cookie 明文。对应宿主路由：`/auth/browser/start`、`/auth/browser/status`、`/auth/browser/cancel`、`/auth/import-existing`。
 
 ## 官方插件规范对齐
 

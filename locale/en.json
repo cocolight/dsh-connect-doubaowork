@@ -1,7 +1,7 @@
 {
   "meta": {
     "title": "Doubao Work",
-    "description": "Connects the locally signed-in Doubao Work model to DeepSeek Harness under the doubaowork-v2 provider. Sign in from Settings > Doubao Work by browser QR login, importing an existing local login, or pasting a Cookie. Supports a direct fast path with browser CDP relay fallback, incremental continuation, an account pool, and read-only quota, points, and model catalog views. Cookies and same-origin identity are stored in the DSH credential service, not in this repository or plugin state; chat requests are sent to doubao.com and a 710022004 risk hit triggers a persistent local circuit breaker requiring manual verification.",
+    "description": "Connects the locally signed-in Doubao Work model to DeepSeek Harness under the doubaowork-v2 provider. Sign in from Settings > Doubao Work by browser QR login or importing an existing local login. Supports a direct fast path with browser CDP relay fallback, incremental continuation, an account pool, and read-only quota, points, and model catalog views. Cookies and same-origin identity are stored in the DSH credential service, not in this repository or plugin state; chat requests are sent to doubao.com and a 710022004 risk hit triggers a persistent local circuit breaker requiring manual verification.",
     "detail": "docs/DETAIL.md"
   }
 }

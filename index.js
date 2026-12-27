@@ -10,7 +10,7 @@ import { Config, readConfig as parseConfig } from './lib/config.mjs'
 import { createHostCredentialBackend } from './lib/credentials.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
-import { accountFromPastedCookie, captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
+import { captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
 import { clearAllCooldowns, poolSnapshot } from './lib/pool.mjs'
 import { invalidateReadings, readMenu, readPoints, readQuota, readingSnapshot } from './lib/readings.mjs'
@@ -196,26 +196,6 @@ export function apply(ctx, rawConfig = {}) {
     return json(res, 200, { ok: true, job: publicJob(authJob) })
   })
 
-  register('/auth/cookie', async (req, res) => {
-    if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
-    const body = await readBody(req)
-    try {
-      const account = accountFromPastedCookie({
-        cookie: body?.cookie,
-        userAgent: body?.userAgent,
-        referer: body?.referer,
-        source: body?.source,
-        secChUa: body?.secChUa,
-        secChUaMobile: body?.secChUaMobile,
-        secChUaPlatform: body?.secChUaPlatform,
-      })
-      const saved = await saveCapturedAccount(account, { store })
-      return json(res, 200, { ok: true, ...saved })
-    } catch (err) {
-      return json(res, 400, { ok: false, error: err?.message ?? String(err) })
-    }
-  })
-
   register('/auth/import-existing', async (req, res) => {
     if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
     try {
@@ -332,7 +312,7 @@ export function apply(ctx, rawConfig = {}) {
 
   register('/version', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
-    return json(res, 200, { ok: true, plugin: 'dsh-connect-doubaowork', capabilities: ['auth.browser', 'auth.cookie', 'auth.import-existing', 'pool', 'readings'] })
+    return json(res, 200, { ok: true, plugin: 'dsh-connect-doubaowork', capabilities: ['auth.browser', 'auth.import-existing', 'pool', 'readings'] })
   })
 
   register('/status', async (req, res) => {
@@ -389,12 +369,11 @@ function buildPanelHtml({ config, state, pool, circuit, readings, channel }) {
   const quota = readings?.quota?.value
   const points = readings?.points?.value
   const rows = pool.map((a, i) => `<tr><td>${i + 1}</td><td>${esc(a.identity?.source || 'unknown')}</td><td>${a.disabled ? 'disabled' : 'enabled'}</td></tr>`).join('')
-  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>豆包工作面板</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:780px;margin:24px auto;padding:0 16px;color:#1f2328}h1{font-size:20px}h2{font-size:16px;margin-top:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:6px 8px;text-align:left}textarea{width:100%;box-sizing:border-box;padding:6px;font-family:monospace}button{cursor:pointer;padding:6px 12px;margin-right:6px}#msg{margin-top:8px;color:#57606a}</style></head><body>` +
+  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>豆包工作面板</title><style>body{font:14px/1.6 system-ui,sans-serif;max-width:780px;margin:24px auto;padding:0 16px;color:#1f2328}h1{font-size:20px}h2{font-size:16px;margin-top:24px}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d0d7de;padding:6px 8px;text-align:left}button{cursor:pointer;padding:6px 12px;margin-right:6px}#msg{margin-top:8px;color:#57606a}</style></head><body>` +
     `<h1>dsh-connect-doubaowork 豆包工作面板</h1>` +
     `<p>账号池：${pool.length} 个 | 并发：${esc(JSON.stringify(channel))} | 熔断：${circuit.open ? '冷却中 ' + Math.ceil(circuit.remainingMs / 60000) + ' 分钟' : '正常'}</p>` +
     `<h2>账号登录与身份认证</h2>` +
     `<p><button onclick="startLogin()">唤醒浏览器扫码登录</button><button onclick="importExisting()">从本机已有登录态导入</button><span id="login-status"></span></p>` +
-    `<textarea id="cookie" rows="2" placeholder="sessionid=...; passport_csrf_token=..."></textarea><p><select id="source"><option value="web">网页身份 (web)</option><option value="desktop">桌面端身份 (desktop)</option></select> <button onclick="saveCookie()">保存 Cookie 登录</button></p>` +
     `<div id="msg"></div>` +
     `<h2>账号池（按账号独立设备指纹隔离）</h2><table><thead><tr><th>#</th><th>身份来源</th><th>状态</th></tr></thead><tbody>${rows || '<tr><td colspan="3">尚未配置账号</td></tr>'}</tbody></table>` +
     `<h2>只读额度与点数</h2><p>套餐剩余：${quota?.remainingAmount ?? '（未刷新）'} / 总额：${quota?.totalAmount ?? '（未刷新）'} | 点数条数：${points?.count ?? '（未刷新）'}</p><p><button onclick="refreshReading('quota')">刷新额度</button><button onclick="refreshReading('points')">刷新点数</button><button onclick="refreshReading('menu')">刷新模型目录</button><button onclick="resumeCircuit()">解除本地风控熔断</button></p>` +
@@ -405,7 +384,6 @@ function buildPanelHtml({ config, state, pool, circuit, readings, channel }) {
     `async function post(p,b={}){const r=await fetch(API+p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(b)});return r.json();}` +
     `async function startLogin(){const j=await post('/auth/browser/start');document.getElementById('login-status').textContent=' 等待浏览器登录…';const t=setInterval(async()=>{const s=await (await fetch(API+'/auth/browser/status')).json();const job=s.job||{};document.getElementById('login-status').textContent=' '+job.status;if(job.status==='done'){clearInterval(t);location.reload();}else if(job.status==='error'){clearInterval(t);msg(job.error||'登录失败');}},1500);}` +
     `async function importExisting(){const r=await post('/auth/import-existing');if(r.ok)location.reload();else msg(r.error||'导入失败');}` +
-    `async function saveCookie(){const r=await post('/auth/cookie',{cookie:document.getElementById('cookie').value,source:document.getElementById('source').value});if(r.ok)location.reload();else msg(r.error||'保存失败');}` +
     `async function refreshReading(k){const r=await post('/readings/'+k,{force:true});if(r.ok)location.reload();else msg(r.error||'刷新失败');}` +
     `async function resumeCircuit(){const r=await post('/circuit/resume',{});if(r.ok)location.reload();else msg(r.error||'操作失败');}` +
     `</script>` +

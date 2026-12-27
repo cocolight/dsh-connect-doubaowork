@@ -98,6 +98,8 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
   assert.equal(typeof slot.meta.inject, 'function')
   assert.equal(slot.meta.inject().t('title'), '豆包工作')
   assert.equal(locale.registered.en.title, 'Doubao Work')
+  assert.equal(locale.registered.zh.cookieHint, undefined)
+  assert.equal(locale.registered.en.saveCookie, undefined)
   assert.equal(typeof slot.component, 'function')
   cleanup()
 })
@@ -122,5 +124,6 @@ test('settings card shows localized copy and full modelCount in both locales', (
     assert.ok(texts.some((t) => t.includes(expected)), `${localeId}: ${texts.join(' | ')}`)
     assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '账号登录与身份认证' : 'Account sign-in and identity')))
     assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '解除本地风控熔断' : 'Resume local risk circuit')))
+    assert.equal(texts.some((t) => t.includes('sessionid=...') || t.includes(localeId === 'zh' ? '保存 Cookie 登录' : 'Save Cookie sign-in')), false)
   }
 })

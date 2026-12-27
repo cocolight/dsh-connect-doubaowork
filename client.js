@@ -25,24 +25,15 @@ window.__ModuleLoader__.load({
       riskNormal: '风控正常',
       circuitOpen: '熔断中 {minutes} 分钟',
       loginTitle: '账号登录与身份认证',
-      loginHint: '推荐：点击「唤醒浏览器扫码登录」，在打开的 Edge/Chrome 窗口中完成豆包登录，插件会自动采集同源身份并保存。',
+      loginHint: '点击「唤醒浏览器扫码登录」在打开的 Edge/Chrome 窗口中完成豆包登录，或从本机已有登录态导入；插件会自动采集同源身份并保存。',
       browserLogin: '唤醒浏览器扫码登录',
       browserLoginWaiting: '等待浏览器登录…',
       cancelWaiting: '取消等待',
       importExisting: '从本机已有登录态导入',
       importing: '导入中…',
-      cookieHint: '或者粘贴已登录豆包页面的 Cookie（至少包含 sessionid）：',
-      cookiePlaceholder: 'sessionid=...; passport_csrf_token=...',
-      sourceWeb: '网页身份 (web)',
-      sourceDesktop: '桌面端身份 (desktop)',
-      saveCookie: '保存 Cookie 登录',
-      savingCookie: '保存中…',
-      pasteCookieFirst: '请先粘贴 Cookie',
       startingBrowserLogin: '正在打开浏览器窗口，请在浏览器中扫码登录豆包…',
       importingExisting: '正在导入本机已有登录态…',
       importedAccount: '已导入账号 {id}…',
-      savedAccount: '已保存账号 {id}…',
-      invalidCookie: 'Cookie 无效',
       importFailed: '导入失败',
       startFailed: '启动失败',
       cancelled: '已取消等待',
@@ -96,24 +87,15 @@ window.__ModuleLoader__.load({
       riskNormal: 'Risk control normal',
       circuitOpen: 'Circuit open for {minutes} min',
       loginTitle: 'Account sign-in and identity',
-      loginHint: 'Recommended: click "Open browser QR login" and sign in to Doubao in the Edge/Chrome window. The plugin captures and saves the same-origin identity automatically.',
+      loginHint: 'Click "Open browser QR login" and sign in to Doubao in the Edge/Chrome window, or import an existing local login. The plugin captures and saves the same-origin identity automatically.',
       browserLogin: 'Open browser QR login',
       browserLoginWaiting: 'Waiting for browser sign-in…',
       cancelWaiting: 'Cancel wait',
       importExisting: 'Import existing local login',
       importing: 'Importing…',
-      cookieHint: 'Or paste a Cookie from a signed-in Doubao page (must include sessionid):',
-      cookiePlaceholder: 'sessionid=...; passport_csrf_token=...',
-      sourceWeb: 'Web identity (web)',
-      sourceDesktop: 'Desktop identity (desktop)',
-      saveCookie: 'Save Cookie sign-in',
-      savingCookie: 'Saving…',
-      pasteCookieFirst: 'Paste a Cookie first',
       startingBrowserLogin: 'Opening the browser window. Scan the QR code in the browser to sign in to Doubao…',
       importingExisting: 'Importing existing local login…',
       importedAccount: 'Imported account {id}…',
-      savedAccount: 'Saved account {id}…',
-      invalidCookie: 'Invalid Cookie',
       importFailed: 'Import failed',
       startFailed: 'Failed to start',
       cancelled: 'Wait cancelled',
@@ -170,8 +152,6 @@ window.__ModuleLoader__.load({
       badge: { padding: '2px 8px', borderRadius: 999, background: '#eef3ff', fontSize: 12 },
       muted: { color: '#57606a', fontSize: 12 },
       card: { border: '1px solid #d0d7de', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
-      input: { width: '100%', boxSizing: 'border-box', padding: 6, border: '1px solid #d0d7de', borderRadius: 6, fontFamily: 'monospace', fontSize: 12 },
-      select: { padding: 5, border: '1px solid #d0d7de', borderRadius: 6, fontSize: 13 },
       noteOk: { color: '#1a7f37', fontSize: 12 },
       noteErr: { color: '#cf222e', fontSize: 12 },
     }
@@ -204,8 +184,6 @@ window.__ModuleLoader__.load({
       const [status, setStatus] = React.useState(null)
       const [busy, setBusy] = React.useState('')
       const [note, setNote] = React.useState(null)
-      const [cookieText, setCookieText] = React.useState('')
-      const [cookieSource, setCookieSource] = React.useState('web')
       const [authJob, setAuthJob] = React.useState({ status: 'idle', error: '' })
       const pollRef = React.useRef(null)
 
@@ -256,17 +234,6 @@ window.__ModuleLoader__.load({
           setBusy('')
           if (!res || res.ok === false) say(false, String((res && res.error) || t('importFailed')))
           else { say(true, t('importedAccount', { id: String(res.accountId || '').slice(0, 8) })); refreshStatus() }
-        })
-      }
-
-      const saveCookie = () => {
-        const text = cookieText.trim()
-        if (!text) { say(false, t('pasteCookieFirst')); return }
-        setBusy('cookie'); say(true, t('processing'))
-        request('/auth/cookie', t, 'POST', { cookie: text, source: cookieSource }).then((res) => {
-          setBusy('')
-          if (!res || res.ok === false) say(false, String((res && res.error) || t('invalidCookie')))
-          else { setCookieText(''); say(true, t('savedAccount', { id: String(res.accountId || '').slice(0, 8) })); refreshStatus() }
         })
       }
 
@@ -323,16 +290,7 @@ window.__ModuleLoader__.load({
             busy === 'browser-login' ? h('button', { style: styles.btn, onClick: cancelBrowserLogin }, t('cancelWaiting')) : null,
             h('button', { style: styles.btn, disabled: busy !== '', onClick: importExisting }, busy === 'import' ? t('importing') : t('importExisting'))
           ),
-          jobLine,
-          h('div', { style: { ...styles.muted, marginTop: 4 } }, t('cookieHint')),
-          h('textarea', { style: styles.input, rows: 2, placeholder: t('cookiePlaceholder'), value: cookieText, onChange: (e) => setCookieText(e.target.value) }),
-          h('div', { style: styles.row },
-            h('select', { style: styles.select, value: cookieSource, onChange: (e) => setCookieSource(e.target.value) },
-              h('option', { value: 'web' }, t('sourceWeb')),
-              h('option', { value: 'desktop' }, t('sourceDesktop'))
-            ),
-            h('button', { style: styles.btn, disabled: busy !== '', onClick: saveCookie }, busy === 'cookie' ? t('savingCookie') : t('saveCookie'))
-          )
+          jobLine
         ),
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('configSummary', {
