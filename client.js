@@ -35,7 +35,21 @@ window.__ModuleLoader__.load({
         opts.headers['content-type'] = 'application/json'
         opts.body = JSON.stringify(body)
       }
-      return fetch(API + path, opts).then((r) => r.json()).catch((e) => ({ ok: false, error: String((e && e.message) || e) }))
+      return fetch(API + path, opts)
+        .then(async (r) => {
+          const text = await r.text()
+          if (!text) {
+            return { ok: false, status: r.status, error: r.status === 404 ? '宿主尚未加载新版插件路由（/auth/* 返回 404），请重启 DSH 后再试。' : ('空响应（HTTP ' + r.status + '）') }
+          }
+          try {
+            const data = JSON.parse(text)
+            if (data && data.ok === undefined) data.ok = r.ok
+            return data
+          } catch {
+            return { ok: false, status: r.status, error: '非 JSON 响应（HTTP ' + r.status + '）：' + text.slice(0, 120) }
+          }
+        })
+        .catch((e) => ({ ok: false, error: String((e && e.message) || e) }))
     }
 
     function SettingsSection() {

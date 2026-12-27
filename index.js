@@ -321,6 +321,11 @@ export function apply(ctx, rawConfig = {}) {
     return json(res, 405, { ok: false, error: 'method not allowed' })
   })
 
+  register('/version', async (req, res) => {
+    if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
+    return json(res, 200, { ok: true, plugin: 'dsh-connect-doubaowork', capabilities: ['auth.browser', 'auth.cookie', 'auth.import-existing', 'pool', 'readings'] })
+  })
+
   register('/status', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
     const state = await store.read()
