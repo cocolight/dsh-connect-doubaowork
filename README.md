@@ -7,7 +7,7 @@
 - **同源身份绑定（吸收 `dsh-connect-doubao`）**：Cookie、`User-Agent`、`Referer`、`sec-ch-ua` 与 `query` 必须来自同一来源，禁止混用 web/desktop 身份；不硬编码全局共享的 `device_id / tea_uuid / web_id / fp`。
 - **设备隔离与工程纪律（吸收 `dsh-connect-workbuddy`）**：按账号 `sha256(namespace + localSalt + purpose + uid)` 稳定派生设备标识；严格区分本地熔断 (`local: true`) 与服务端拒绝；默认单账号严格串行 (`maxConcurrent = 1`)。
 - **轻量协议与速度优化（改良 `dsh-connect-dbwork`）**：
-  - 零外部依赖（纯 Node ESM）；
+  - 仅依赖宿主提供的 `@deepseek-ai/schemastery`（纯 Node ESM，无其他运行时第三方依赖）；
   - **真增量续接**：`sessionId` 优先，续接轮同时跳过重复的 `system` 与 `toolContract`；
   - **独立空闲超时**：`idleTimeoutMs`（默认 45s）与总 `timeoutMs`（默认 120s）分离；
   - **断流可重试**：将 Node `fetch`/undici 的 `terminated`、`ECONNRESET`、`UND_ERR_*` 归类为 `TRANSPORT`（而非不可重试的 `upstream_error`）；
@@ -161,14 +161,17 @@ node scripts/capture-identity.mjs --login
 
 ## 声明式配置（`lib/config.mjs`）
 
-所有可调参数均通过导出的 `Config`（优先使用宿主 `@deepseek-ai/schemastery`，无该依赖时降级为内置 Standard Schema 校验）声明并提供默认值；非法配置会在加载时明确报错。
+所有可调参数均通过导出的 Schemastery `Config`（peerDependency 由宿主提供共享实例）声明并提供默认值；非法配置会在加载时明确报错，DSH 配置检查器可直接投影表单。
 
 ## 设置页直接登录（无需命令行）
 
-重启 DSH 后打开「设置 → 豆包工作」卡片，提供三种认证入口：
+重启 DSH 后打开「设置 → 豆包工作」卡片，提供两种认证入口：
 
 1. **唤醒浏览器扫码登录（推荐）**：点击按钮后插件会拉起专用 Edge/Chrome profile（`~/.dsh/doubaowork-browser-profile`）并打开 `https://www.doubao.com/chat/`，你在浏览器里扫码/登录即可；插件每 1.5 秒轮询登录态，检测到 `sessionid` 后自动抓取同源请求身份（UA / Referer / sec-ch-ua / query）与 Cookie 并校验落盘，卡片显示成功。
 2. **从本机已有登录态导入**：一键读取 `~/.dsh/doubao-browser-fingerprint.json` 与 DPAPI 加密的 `~/.dsh/doubao-credentials-browser.dpapi` 并导入（等价 CLI 的 `--import-existing`）。
-3. **粘贴 Cookie 登录**：粘贴已登录豆包页面的 Cookie（至少含 `sessionid`），选择 `web` 或 `desktop` 同源身份后保存。
+登录成功后账号会自动加入账号池，卡片支持切换当前账号、移除账号、刷新只读额度/点数/模型目录与解除本地熔断；页面不会回显任何 Cookie 明文。对应宿主路由：`/auth/browser/start`、`/auth/browser/status`、`/auth/browser/cancel`、`/auth/import-existing`。
 
-登录成功后账号会自动加入账号池，卡片支持切换当前账号、移除账号、刷新只读额度/点数/模型目录与解除本地熔断；页面不会回显任何 Cookie 明文。对应宿主路由：`/auth/browser/start`、`/auth/browser/status`、`/auth/browser/cancel`、`/auth/cookie`、`/auth/import-existing`。
+## 官方插件规范对齐
+
+- **配置与凭据**：`Config` 为 Schemastery schema；`/settings` 通过 `configEditor` 持久化；账号 Cookie 与同源身份在宿主内由 `ctx.credentials` 以 `dsh-connect-doubaowork/acc-<id>` GrantRecord 保存，CLI 脚本使用独立的 `~/.dsh/doubaowork-credentials.yaml`（绝不直接改写 DSH 共享的 `.credentials.yaml`），`doubaowork-state.json` 仅保留非敏感索引；旧版内联凭据会在首次读取时自动迁移并留下 `.bak` 备份。
+- **展示与国际化**：提供 `locale/en.json`、`locale/zh.json`、原创 `icon.svg` 与 `docs/DETAIL*.md` 单图预览；设置卡片全部可见文案通过 Client locale 服务（`zh`/`en`）渲染。

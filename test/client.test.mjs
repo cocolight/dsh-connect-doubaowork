@@ -7,7 +7,7 @@ import vm from 'node:vm'
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)))
 
-test('client.js loads via window.__ModuleLoader__ and registers settings.section', () => {
+function loadClientModule() {
   const code = readFileSync(join(root, 'client.js'), 'utf8')
   let loaded = null
   const sandbox = {
@@ -22,83 +22,108 @@ test('client.js loads via window.__ModuleLoader__ and registers settings.section
   assert.ok(loaded, 'module loader was not invoked')
   assert.equal(loaded.id, 'dsh-connect-doubaowork')
   assert.equal(typeof loaded.factory, 'function')
+  return loaded
+}
 
-  const fakeReact = {
-    createElement: (...args) => ({ args }),
-    useState: (v) => [v, () => {}],
-    useCallback: (fn) => fn,
-    useEffect: () => {},
-  }
-  const plugin = loaded.factory((id) => {
-    if (id === 'react') return fakeReact
-    throw new Error('unexpected require: ' + id)
-  })
-  assert.equal(plugin.name, 'dsh-connect-doubaowork-client')
-  assert.deepEqual(Array.from(plugin.inject), ['slots'])
-
-  let registeredSlot = null
-  let effectCleanup = null
-  const ctx = {
-    slots: {
-      register(meta, component) { registeredSlot = { meta, component }; return () => {} },
-      inject(name, fn) { fn(); return () => {} },
-    },
-    effect(fn) { effectCleanup = fn(); return () => {} },
-  }
-  plugin.apply(ctx)
-  assert.ok(registeredSlot, 'settings.section was not registered')
-  assert.equal(registeredSlot.meta.name, 'settings.section')
-  assert.equal(registeredSlot.meta.id, 'dsh-connect-doubaowork')
-  assert.equal(registeredSlot.meta.label(), '豆包工作')
-  assert.equal(typeof registeredSlot.component, 'function')
-  effectCleanup?.()
-})
-
-test('settings card shows full modelCount from /status, not the capped preview length', () => {
-  const code = readFileSync(join(root, 'client.js'), 'utf8')
-  let loaded = null
-  vm.runInNewContext(code, {
-    window: { __ModuleLoader__: { load(spec) { loaded = spec } } },
-    console,
-  }, { filename: 'client.js' })
-
-  const status = {
-    hasAccount: true,
-    config: {},
-    circuit: { open: false },
-    readings: {},
-    pool: [],
-    modelCount: 23,
-    models: [
-      { name: '快速' },
-      { name: '专家' },
-      { name: '自动' },
-    ],
-  }
-  const states = [status, '', null, '', 'web', { status: 'idle', error: '' }]
+function createFakeReact(states) {
   let hookIndex = 0
-  const fakeReact = {
+  return {
     createElement: (...args) => ({ args }),
     useState: (initial) => [states[hookIndex++] ?? initial, () => {}],
     useCallback: (fn) => fn,
     useEffect: () => {},
     useRef: (initial) => ({ current: initial }),
   }
+}
+
+function collectTexts(node, out = []) {
+  if (typeof node === 'string' || typeof node === 'number') out.push(String(node))
+  else if (Array.isArray(node)) node.forEach((n) => collectTexts(n, out))
+  else if (node && typeof node === 'object' && Array.isArray(node.args)) node.args.slice(2).forEach((n) => collectTexts(n, out))
+  return out
+}
+
+function createLocaleService(locale = 'zh') {
+  const dicts = {}
+  return {
+    locale,
+    registered: null,
+    register(ns, pair) { dicts[ns] = pair; this.registered = pair; return () => {} },
+    bind(ns) { return (key) => dicts[ns]?.[this.locale]?.[key] ?? key },
+  }
+}
+
+function createSlotContext(localeService) {
+  let registeredSlot = null
+  let effectCleanup = null
+  const ctx = {
+    locale: localeService,
+    slots: {
+      register(meta, component) { registeredSlot = { meta, component }; return () => {} },
+      inject(name, fn) { fn(); return () => {} },
+    },
+    effect(fn) { effectCleanup = fn(); return () => {} },
+  }
+  return { ctx, getSlot: () => registeredSlot, cleanup: () => effectCleanup?.() }
+}
+
+const STATUS = {
+  hasAccount: true,
+  config: {},
+  circuit: { open: false },
+  readings: {},
+  pool: [],
+  modelCount: 23,
+  models: [{ name: '快速' }, { name: '专家' }, { name: '自动' }],
+}
+
+test('client.js loads via window.__ModuleLoader__ and registers localized settings.section', () => {
+  const loaded = loadClientModule()
+  const locale = createLocaleService('zh')
   const plugin = loaded.factory((id) => {
-    if (id === 'react') return fakeReact
+    if (id === 'react') return createFakeReact([])
     throw new Error('unexpected require: ' + id)
   })
-  let component = null
-  plugin.apply({
-    slots: { register(meta, fn) { component = fn; return () => {} }, inject(name, fn) { fn(); return () => {} } },
-    effect() {},
-  })
-  const texts = []
-  const collect = (node) => {
-    if (typeof node === 'string' || typeof node === 'number') texts.push(String(node))
-    else if (Array.isArray(node)) node.forEach(collect)
-    else if (node && typeof node === 'object' && Array.isArray(node.args)) node.args.slice(2).forEach(collect)
+  assert.equal(plugin.name, 'dsh-connect-doubaowork-client')
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale'])
+
+  const { ctx, getSlot, cleanup } = createSlotContext(locale)
+  plugin.apply(ctx)
+  const slot = getSlot()
+  assert.ok(slot, 'settings.section was not registered')
+  assert.equal(slot.meta.name, 'settings.section')
+  assert.equal(slot.meta.id, 'dsh-connect-doubaowork')
+  assert.equal(slot.meta.locale, 'dsh-connect-doubaowork')
+  assert.equal(slot.meta.label(), '豆包工作')
+  assert.equal(typeof slot.meta.inject, 'function')
+  assert.equal(slot.meta.inject().t('title'), '豆包工作')
+  assert.equal(locale.registered.en.title, 'Doubao Work')
+  assert.equal(locale.registered.zh.cookieHint, undefined)
+  assert.equal(locale.registered.en.saveCookie, undefined)
+  assert.equal(typeof slot.component, 'function')
+  cleanup()
+})
+
+test('settings card shows localized copy and full modelCount in both locales', () => {
+  const loaded = loadClientModule()
+  for (const [localeId, expected] of [
+    ['zh', '模型目录：23 个（快速 / 专家 / 自动…）'],
+    ['en', 'Model catalog: 23 (快速 / 专家 / 自动…)'],
+  ]) {
+    const locale = createLocaleService(localeId)
+    const states = [STATUS, '', null, '', 'web', { status: 'idle', error: '' }]
+    const plugin = loaded.factory((id) => {
+      if (id === 'react') return createFakeReact(states)
+      throw new Error('unexpected require: ' + id)
+    })
+    const { ctx, getSlot } = createSlotContext(locale)
+    plugin.apply(ctx)
+    const slot = getSlot()
+    assert.equal(slot.meta.label(), localeId === 'zh' ? '豆包工作' : 'Doubao Work')
+    const texts = collectTexts(slot.component(slot.meta.inject()))
+    assert.ok(texts.some((t) => t.includes(expected)), `${localeId}: ${texts.join(' | ')}`)
+    assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '账号登录与身份认证' : 'Account sign-in and identity')))
+    assert.ok(texts.some((t) => t.includes(localeId === 'zh' ? '解除本地风控熔断' : 'Resume local risk circuit')))
+    assert.equal(texts.some((t) => t.includes('sessionid=...') || t.includes(localeId === 'zh' ? '保存 Cookie 登录' : 'Save Cookie sign-in')), false)
   }
-  collect(component())
-  assert.ok(texts.some((t) => t.includes('模型目录：23 个（快速 / 专家 / 自动…）')), texts.join(' | '))
 })

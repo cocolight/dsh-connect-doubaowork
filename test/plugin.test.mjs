@@ -4,7 +4,7 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
-import { apply, PROVIDER, API_PREFIX } from '../index.js'
+import { apply, inject, PROVIDER, API_PREFIX } from '../index.js'
 import { accountFromPastedCookie, saveCapturedAccount } from '../lib/capture.mjs'
 import { createStateStore } from '../lib/store.mjs'
 import { accountIdOf } from '../lib/identity.mjs'
@@ -13,23 +13,40 @@ import { relayAvailability } from '../lib/relay.mjs'
 test('plugin apply registers adapter on llm and exposes routes', () => {
   const registered = []
   const routes = []
+  const disposers = []
   let disposed = false
   const ctx = {
-    effect(fn) { this._cleanup = fn(); return () => {} },
-    llm: { registerAdapter(providers, adapter) { registered.push({ providers, adapter }); return () => { disposed = true } } },
-    webServer: { register(route) { routes.push(route); return () => {} } },
+    effect(fn) { disposers.push(fn()); return () => {} },
+    llm: {
+      registerAdapter(providers, adapter) {
+        registered.push({ providers, adapter })
+        const dispose = () => { disposed = true }
+        disposers.push(dispose)
+        return dispose
+      },
+    },
+    webServer: {
+      register(route) {
+        routes.push(route)
+        const dispose = () => {}
+        disposers.push(dispose)
+        return dispose
+      },
+    },
   }
   const plugin = apply(ctx, { maxConcurrent: 1, minIntervalMs: 0, jitterMs: 0 })
   assert.equal(registered.length, 1)
+  assert.deepEqual(inject, ['llm', 'webServer', 'credentials', 'configEditor'])
   assert.deepEqual(registered[0].providers, [PROVIDER])
   assert.equal(typeof registered[0].adapter.prepareCall, 'function')
   assert.equal(typeof registered[0].adapter.providerRetryPolicy, 'function')
   const paths = routes.map((r) => r.path)
-  for (const suffix of ['/status', '/account', '/diagnostics', '/circuit/resume', '/auth/browser/start', '/auth/browser/status', '/auth/browser/cancel', '/auth/cookie', '/auth/import-existing']) {
+  for (const suffix of ['/status', '/account', '/diagnostics', '/circuit/resume', '/auth/browser/start', '/auth/browser/status', '/auth/browser/cancel', '/auth/import-existing']) {
     assert.equal(paths.includes(API_PREFIX + suffix), true)
   }
+  assert.equal(paths.includes(API_PREFIX + '/auth/cookie'), false)
   assert.equal(plugin.config.maxConcurrent, 1)
-  ctx._cleanup?.()
+  for (const dispose of disposers) dispose?.()
   assert.equal(disposed, true)
 })
 
