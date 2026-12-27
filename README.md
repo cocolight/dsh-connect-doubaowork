@@ -16,7 +16,9 @@
 
 ## 当前状态（v0.1.0 最小闭环）
 
-- 已完成核心模块与本地 mock 测试；
+- 已完成真实浏览器 CDP 中继实现（`lib/relay.mjs`，基于 `Fetch.takeResponseBodyAsStream` + `IO.read` 流式读取 SSE），直连命中 `710022004` 时可自动回退；
+- 已完成 DSH 宿主接入：`apply()` 注册 `doubaowork` provider、`webServer` 诊断/控制路由（`/status`、`/account`、`/diagnostics`、`/circuit/resume`）；
+- 已补齐适配器契约方法（`providerInfo`、`listModels`、`resolveModel`、`prepareCall`、`conversationStats` 等）；
 - 暂不包含多账号池 UI、积分胶囊与每日签到；
 - 公开仓库严格执行隐私门禁（不包含任何真实 Cookie、token、手机号、uid 或本机路径）。
 
