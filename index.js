@@ -231,12 +231,12 @@ export function apply(ctx, rawConfig = {}) {
         const acc = activeAccountOf(state)
         const id = acc ? accountIdOf(acc) : 'default'
         let snap = readingSnapshot(id)[kind] || null
-        if (!snap && acc) {
+        if (acc) {
           try {
             const result = await doRead(kind, false)
-            snap = { value: result.value, error: '', at: Date.now() }
+            snap = { value: result.value, error: '', at: Date.now(), errorAt: 0 }
           } catch (err) {
-            snap = { value: null, error: err?.message ?? String(err), at: 0 }
+            snap = { value: snap?.value ?? null, error: err?.message ?? String(err), at: snap?.at ?? 0, errorAt: Date.now() }
           }
         }
         return json(res, 200, { ok: true, accountId: id, reading: snap })

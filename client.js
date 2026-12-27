@@ -77,6 +77,7 @@ window.__ModuleLoader__.load({
       pointsCapsule: '豆包积分',
       pointsCapsuleTitle: '豆包工作点数与技能：{count}（点数 {points} · 连接器 {connectors}）',
       pointsCapsuleUnavailable: '豆包积分：未刷新',
+      pointsCapsuleError: '豆包积分：{error}',
       emptyResponse: '空响应（HTTP {status}）',
       legacyRouteHint: '宿主尚未加载新版插件路由（/auth/* 返回 404），请重启 DSH 后再试。',
       nonJsonResponse: '非 JSON 响应（HTTP {status}）：{snippet}',
@@ -142,6 +143,7 @@ window.__ModuleLoader__.load({
       pointsCapsule: 'Doubao points',
       pointsCapsuleTitle: 'Doubao Work points and skills: {count} (points {points} · connectors {connectors})',
       pointsCapsuleUnavailable: 'Doubao points: unavailable',
+      pointsCapsuleError: 'Doubao points: {error}',
       emptyResponse: 'Empty response (HTTP {status})',
       legacyRouteHint: 'Host has not loaded the new plugin routes (/auth/* returned 404). Restart DSH and try again.',
       nonJsonResponse: 'Non-JSON response (HTTP {status}): {snippet}',
@@ -352,18 +354,26 @@ window.__ModuleLoader__.load({
     function PointsCapsule({ t: rawT }) {
       const t = translate(rawT)
       const [points, setPoints] = React.useState(null)
+      const [error, setError] = React.useState('')
+      const tRef = React.useRef(t)
+      tRef.current = t
       React.useEffect(() => {
         let alive = true
-        const load = () => request('/readings/points', t).then((res) => {
+        const load = () => request('/readings/points', tRef.current).then((res) => {
           if (!alive) return
           const value = res && res.reading && res.reading.value
-          setPoints(value && typeof value.count === 'number' ? value : null)
+          const fresh = value && typeof value.count === 'number' ? value : null
+          setPoints(fresh)
+          setError(fresh ? '' : String((res && res.reading && res.reading.error) || (res && res.error) || '').slice(0, 120))
         })
         void load()
         const timer = setInterval(load, 60_000)
         return () => { alive = false; clearInterval(timer) }
       }, [])
-      if (!points) return h('span', { style: capsuleStyle, title: t('pointsCapsuleUnavailable') }, t('pointsCapsuleUnavailable'))
+      if (!points) {
+        const title = error ? t('pointsCapsuleError', { error }) : t('pointsCapsuleUnavailable')
+        return h('span', { style: capsuleStyle, title }, t('pointsCapsuleUnavailable'))
+      }
       const title = t('pointsCapsuleTitle', {
         count: points.count,
         points: points.pointsCount ?? 0,

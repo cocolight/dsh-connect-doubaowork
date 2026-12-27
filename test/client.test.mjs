@@ -142,3 +142,19 @@ test('settings card shows localized copy and full modelCount in both locales', (
     assert.ok(capsuleTexts.some((t) => t.includes(localeId === 'zh' ? '豆包积分：未刷新' : 'Doubao points: unavailable')), capsuleTexts.join(' | '))
   }
 })
+
+test('points capsule exposes reading error in tooltip without leaking sensitive text', () => {
+  const loaded = loadClientModule()
+  const locale = createLocaleService('zh')
+  const states = [null, '读取点数失败：HTTP 403', null]
+  const plugin = loaded.factory((id) => {
+    if (id === 'react') return createFakeReact(states)
+    throw new Error('unexpected require: ' + id)
+  })
+  const { ctx, getSlot } = createSlotContext(locale)
+  plugin.apply(ctx)
+  const capsule = getSlot('conversation.composer.dock')
+  const node = capsule.component(capsule.meta.inject())
+  assert.equal(collectTexts(node)[0], '豆包积分：未刷新')
+  assert.match(node.args[1].title, /豆包积分：读取点数失败：HTTP 403/)
+})

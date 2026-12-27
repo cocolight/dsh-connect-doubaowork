@@ -79,3 +79,24 @@ test('fetchPoints counts points + connectors from data', async () => {
   assert.equal(p.pointsCount, 1)
   assert.equal(p.connectorsCount, 2)
 })
+
+test('failed readings back off briefly and recover on force refresh', async () => {
+  const id = 'acct-backoff-' + Date.now()
+  let calls = 0
+  const failing = async () => { calls += 1; throw new Error('瞬时网络失败') }
+  await assert.rejects(() => readPoints(account, id, { fetchImpl: failing }), /瞬时网络失败/)
+  const throttled = await readPoints(account, id, { fetchImpl: failing })
+  assert.equal(throttled, undefined, 'backed-off read returns cached value without hitting upstream')
+  assert.equal(calls, 1, 'repeated reads within the error backoff window must not hit upstream')
+  const snap = readingSnapshot(id)
+  assert.equal(snap.points.value, null)
+  assert.equal(snap.points.error, '瞬时网络失败')
+  assert.ok(snap.points.errorAt > 0)
+
+  const ok = async () => new Response(JSON.stringify({ data: { points: [{ id: 'p1' }, { id: 'p2' }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const p = await readPoints(account, id, { fetchImpl: ok, force: true })
+  assert.equal(p.count, 2)
+  assert.equal(readingSnapshot(id).points.error, '')
+  assert.equal(readingSnapshot(id).points.errorAt, 0)
+  invalidateReadings(id)
+})
