@@ -52,3 +52,30 @@ test('readMenu parses model catalog from page html', async () => {
   const models = await readMenu(account, id, { fetchImpl })
   assert.equal(models[0].key, 'm-fast')
 })
+
+test('parseChatPageModels supports new modeModelMenu.menu_item_list shape', () => {
+  const items = [
+    { model_item_key: 'auto_tier_fast', name: '较快', default_mode: '3' },
+    { model_item_key: 'seed-2-2-preview', name: '豆包 2.2 Turbo', default_mode: '3', model_extra_params: { total_window_size: 256000 }, tag_list: [{ tag_text: '限时优惠' }], reasoning_effort_config: { default_level: '5', option_list: [{ level: 3 }, { level: 4 }, { level: 5 }] } },
+  ]
+  const blob = JSON.stringify({ config: { modeSelectConfig: { menu_item_list: items } } }).replace(/"/g, '\\"')
+  const html = `<script>window.__DATA__={\"modeModelMenu\":{}};window.__X__="${blob}";</script>`
+  const html2 = `<script>{"modeModelMenu":{"request":{"page_scene":"web_conversation"},"config":{"modeSelectConfig":{"menu_item_list":${JSON.stringify(items)}}}}}</script>`
+  const models = parseChatPageModels(html2)
+  assert.ok(models && models.length === 2)
+  assert.equal(models[0].key, 'auto_tier_fast')
+  assert.equal(models[1].name, '豆包 2.2 Turbo')
+  assert.equal(models[1].window, 256000)
+  assert.equal(models[1].rateText, '限时优惠')
+  assert.deepEqual(models[1].levels, ['low', 'medium', 'high'])
+  assert.equal(models[1].defaultEffort, 'high')
+})
+
+test('fetchPoints counts points + connectors from data', async () => {
+  const id = 'acct-points-' + Date.now()
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'complete', points: [{ id: 1 }], connectors: [{ id: 2 }, { id: 3 }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const p = await readPoints(account, id, { fetchImpl })
+  assert.equal(p.count, 3)
+  assert.equal(p.pointsCount, 1)
+  assert.equal(p.connectorsCount, 2)
+})
