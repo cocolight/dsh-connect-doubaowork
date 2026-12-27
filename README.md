@@ -72,3 +72,22 @@ scripts/check-pii.mjs 公开仓库隐私扫描门禁
 scripts/capture-identity.mjs 同源身份抓取与落盘 CLI
 test/                 单元测试与本地 mock SSE 测试
 ```
+
+## 真机联调记录（v0.1.0）
+
+在本机使用真实 Microsoft Edge（`msedge.exe`）与隔离临时 profile 验证了浏览器 CDP 中继链路：
+- `relay-smoke.mjs` 能拉起 Edge、打开豆包页面、找到输入框并提交消息、抓取 SSE 流；
+- 复制本机已有的 `doubao-browser-profile` 后跑通页面提交流程，上游返回 `710022002`（要求人工验证，证明旧 profile 登录态已过期，但整条 CDP 流式抓取链路正常）；
+- 同源身份采集 `captureFromBrowser()` 能真实连接页面重载并读取请求，在未检测到 `sessionid` Cookie 时明确报错退出，符合预期。
+
+实际账号联调前，请先在本机浏览器里登录豆包，再执行：
+
+```bash
+node scripts/capture-identity.mjs
+```
+
+若要直接验证中继冒烟：
+
+```bash
+node scripts/relay-smoke.mjs
+```
