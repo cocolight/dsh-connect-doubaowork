@@ -341,6 +341,7 @@ export function apply(ctx, rawConfig = {}) {
       channel: channel.snapshot(), circuit: await circuit.status(accId), pool: poolSnapshot(state, circMap),
       relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, config,
       readings: readingSnapshot(accId),
+      modelCount: Array.isArray(state.models) ? state.models.length : 0,
       models: Array.isArray(state.models) ? state.models.slice(0, 12).map((m) => ({ key: m.key, name: m.name, window: m.window, rateText: m.rateText })) : [],
     })
   })

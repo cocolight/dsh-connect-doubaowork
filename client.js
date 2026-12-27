@@ -149,6 +149,7 @@ window.__ModuleLoader__.load({
       const quota = readings.quota && readings.quota.value
       const points = readings.points && readings.points.value
       const pool = Array.isArray(status.pool) ? status.pool : []
+      const modelCount = status.modelCount ?? (Array.isArray(status.models) ? status.models.length : 0)
 
       const jobLine = authJob && authJob.status !== 'idle'
         ? h('div', { style: styles.muted }, authJob.status === 'waiting' ? '等待浏览器扫码登录…' : authJob.status === 'capturing' ? '正在采集同源身份…' : authJob.status === 'done' ? '登录成功' : (authJob.error || '登录失败'))
@@ -196,7 +197,7 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.card },
           h('div', { style: styles.row }, h('strong', null, '只读额度与点数')),
           h('div', { style: styles.muted }, `套餐剩余：${quota && quota.remainingAmount !== null && quota.remainingAmount !== undefined ? quota.remainingAmount : '未刷新'} | 额度窗口：${(quota && quota.windows && quota.windows.length) || 0} 个 | 点数/技能：${points ? (points.count ?? 0) : '未刷新'}`),
-          h('div', { style: styles.muted }, `模型目录：${Array.isArray(status.models) && status.models.length ? status.models.length + ' 个（' + status.models.slice(0, 3).map(m => m.name).join(' / ') + '…）' : '未刷新'}`),
+          h('div', { style: styles.muted }, `模型目录：${modelCount && Array.isArray(status.models) && status.models.length ? modelCount + ' 个（' + status.models.slice(0, 3).map(m => m.name).join(' / ') + '…）' : '未刷新'}`),
           h('div', { style: { ...styles.row, marginTop: 8 } },
             h('button', { style: styles.btn, disabled: busy !== '', onClick: () => run('quota', () => request('/readings/quota', 'POST', { force: true })) }, busy === 'quota' ? '刷新中…' : '刷新额度'),
             h('button', { style: styles.btn, disabled: busy !== '', onClick: () => run('points', () => request('/readings/points', 'POST', { force: true })) }, busy === 'points' ? '刷新中…' : '刷新点数'),

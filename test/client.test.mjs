@@ -53,3 +53,52 @@ test('client.js loads via window.__ModuleLoader__ and registers settings.section
   assert.equal(typeof registeredSlot.component, 'function')
   effectCleanup?.()
 })
+
+test('settings card shows full modelCount from /status, not the capped preview length', () => {
+  const code = readFileSync(join(root, 'client.js'), 'utf8')
+  let loaded = null
+  vm.runInNewContext(code, {
+    window: { __ModuleLoader__: { load(spec) { loaded = spec } } },
+    console,
+  }, { filename: 'client.js' })
+
+  const status = {
+    hasAccount: true,
+    config: {},
+    circuit: { open: false },
+    readings: {},
+    pool: [],
+    modelCount: 23,
+    models: [
+      { name: '快速' },
+      { name: '专家' },
+      { name: '自动' },
+    ],
+  }
+  const states = [status, '', null, '', 'web', { status: 'idle', error: '' }]
+  let hookIndex = 0
+  const fakeReact = {
+    createElement: (...args) => ({ args }),
+    useState: (initial) => [states[hookIndex++] ?? initial, () => {}],
+    useCallback: (fn) => fn,
+    useEffect: () => {},
+    useRef: (initial) => ({ current: initial }),
+  }
+  const plugin = loaded.factory((id) => {
+    if (id === 'react') return fakeReact
+    throw new Error('unexpected require: ' + id)
+  })
+  let component = null
+  plugin.apply({
+    slots: { register(meta, fn) { component = fn; return () => {} }, inject(name, fn) { fn(); return () => {} } },
+    effect() {},
+  })
+  const texts = []
+  const collect = (node) => {
+    if (typeof node === 'string' || typeof node === 'number') texts.push(String(node))
+    else if (Array.isArray(node)) node.forEach(collect)
+    else if (node && typeof node === 'object' && Array.isArray(node.args)) node.args.slice(2).forEach(collect)
+  }
+  collect(component())
+  assert.ok(texts.some((t) => t.includes('模型目录：23 个（快速 / 专家 / 自动…）')), texts.join(' | '))
+})

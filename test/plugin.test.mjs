@@ -74,3 +74,34 @@ test('GET /accounts marks the active account by id even when state.account is a 
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('GET /status reports full modelCount while capping the models preview', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-status-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const store = createStateStore()
+    await store.update((draft) => {
+      draft.models = Array.from({ length: 23 }, (_, i) => ({ key: String(i), name: 'model-' + i, window: 256000, rateText: '' }))
+      return draft
+    })
+    const routes = new Map()
+    apply({
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    let text = ''
+    await routes.get(API_PREFIX + '/status').handler(
+      { method: 'GET' },
+      { writeHead() {}, end(t) { text = String(t) } },
+    )
+    const body = JSON.parse(text)
+    assert.equal(body.modelCount, 23)
+    assert.equal(body.models.length, 12)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
