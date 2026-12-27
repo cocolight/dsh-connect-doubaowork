@@ -16,6 +16,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const API = '/plugins/dsh-connect-doubaowork'
     const LOCALE_NS = 'dsh-connect-doubaowork'
+    const CAPSULE_SETTINGS_EVENT = 'dsh-connect-doubaowork:settings'
 
     const zh = {
       title: '豆包工作',
@@ -77,6 +78,8 @@ window.__ModuleLoader__.load({
       pointsCapsule: '豆包积分',
       pointsCapsuleTitle: '豆包工作点数与技能：{count}（点数 {points} · 连接器 {connectors}）',
       pointsCapsuleUnavailable: '豆包积分：未刷新',
+      pointsCapsuleError: '豆包积分：{error}',
+      pointsCapsuleToggle: '显示输入框积分胶囊',
       emptyResponse: '空响应（HTTP {status}）',
       legacyRouteHint: '宿主尚未加载新版插件路由（/auth/* 返回 404），请重启 DSH 后再试。',
       nonJsonResponse: '非 JSON 响应（HTTP {status}）：{snippet}',
@@ -142,6 +145,8 @@ window.__ModuleLoader__.load({
       pointsCapsule: 'Doubao points',
       pointsCapsuleTitle: 'Doubao Work points and skills: {count} (points {points} · connectors {connectors})',
       pointsCapsuleUnavailable: 'Doubao points: unavailable',
+      pointsCapsuleError: 'Doubao points: {error}',
+      pointsCapsuleToggle: 'Show points capsule in composer',
       emptyResponse: 'Empty response (HTTP {status})',
       legacyRouteHint: 'Host has not loaded the new plugin routes (/auth/* returned 404). Restart DSH and try again.',
       nonJsonResponse: 'Non-JSON response (HTTP {status}): {snippet}',
@@ -205,6 +210,23 @@ window.__ModuleLoader__.load({
       React.useEffect(() => () => stopPolling(), [])
 
       const say = (ok, msg) => setNote({ ok, msg })
+
+      const emitSettings = (nextConfig) => {
+        if (typeof window === 'undefined' || typeof window.dispatchEvent !== 'function' || typeof window.CustomEvent !== 'function') return
+        window.dispatchEvent(new window.CustomEvent(CAPSULE_SETTINGS_EVENT, { detail: nextConfig }))
+      }
+
+      const toggleCapsule = () => {
+        if (!status) return
+        const next = (status.config || {}).showPointsCapsule === false
+        setBusy('capsule')
+        request('/settings', t, 'POST', { showPointsCapsule: next }).then((res) => {
+          setBusy('')
+          if (res && res.ok === false) say(false, String(res.error || t('operationFailed')))
+          else { say(true, t('done')); emitSettings(res && res.config) }
+          refreshStatus()
+        })
+      }
 
       const startBrowserLogin = () => {
         stopPolling()
@@ -307,6 +329,16 @@ window.__ModuleLoader__.load({
             defaultEffort: cfg.defaultEffort ?? '-',
             deepThink: cfg.deepThink ? t('on') : t('off'),
           }))
+          ,
+          h('label', { style: { ...styles.row, alignItems: 'center', gap: 6, cursor: 'pointer' } },
+            h('input', {
+              type: 'checkbox',
+              checked: cfg.showPointsCapsule !== false,
+              disabled: busy !== '',
+              onChange: toggleCapsule,
+            }),
+            t('pointsCapsuleToggle')
+          )
         ),
         h('div', { style: styles.card },
           h('div', { style: styles.row }, h('strong', null, t('poolTitle')), h('span', { style: styles.muted }, t('poolCount', { count: pool.length }))),
@@ -351,19 +383,44 @@ window.__ModuleLoader__.load({
 
     function PointsCapsule({ t: rawT }) {
       const t = translate(rawT)
+      const [enabled, setEnabled] = React.useState(true)
       const [points, setPoints] = React.useState(null)
+      const [error, setError] = React.useState('')
+      const tRef = React.useRef(t)
+      tRef.current = t
       React.useEffect(() => {
         let alive = true
-        const load = () => request('/readings/points', t).then((res) => {
+        const applySettings = (cfg) => {
+          if (!alive || !cfg || typeof cfg.showPointsCapsule !== 'boolean') return
+          setEnabled(cfg.showPointsCapsule)
+        }
+        const loadStatus = () => request('/status', tRef.current).then((res) => applySettings(res && res.config))
+        const load = () => request('/readings/points', tRef.current).then((res) => {
           if (!alive) return
           const value = res && res.reading && res.reading.value
-          setPoints(value && typeof value.count === 'number' ? value : null)
+          const fresh = value && typeof value.count === 'number' ? value : null
+          setPoints(fresh)
+          setError(fresh ? '' : String((res && res.reading && res.reading.error) || (res && res.error) || '').slice(0, 120))
         })
+        void loadStatus()
         void load()
         const timer = setInterval(load, 60_000)
-        return () => { alive = false; clearInterval(timer) }
+        const statusTimer = setInterval(loadStatus, 60_000)
+        const onSettings = (ev) => applySettings(ev && ev.detail)
+        const canListen = typeof window !== 'undefined' && typeof window.addEventListener === 'function'
+        if (canListen) window.addEventListener(CAPSULE_SETTINGS_EVENT, onSettings)
+        return () => {
+          alive = false
+          clearInterval(timer)
+          clearInterval(statusTimer)
+          if (canListen && typeof window.removeEventListener === 'function') window.removeEventListener(CAPSULE_SETTINGS_EVENT, onSettings)
+        }
       }, [])
-      if (!points) return h('span', { style: capsuleStyle, title: t('pointsCapsuleUnavailable') }, t('pointsCapsuleUnavailable'))
+      if (!enabled) return null
+      if (!points) {
+        const title = error ? t('pointsCapsuleError', { error }) : t('pointsCapsuleUnavailable')
+        return h('span', { style: capsuleStyle, title }, t('pointsCapsuleUnavailable'))
+      }
       const title = t('pointsCapsuleTitle', {
         count: points.count,
         points: points.pointsCount ?? 0,

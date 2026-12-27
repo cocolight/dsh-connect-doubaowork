@@ -8,6 +8,7 @@ import { apply, inject, PROVIDER, API_PREFIX } from '../index.js'
 import { accountFromPastedCookie, saveCapturedAccount } from '../lib/capture.mjs'
 import { createStateStore } from '../lib/store.mjs'
 import { accountIdOf } from '../lib/identity.mjs'
+import { invalidateReadings } from '../lib/readings.mjs'
 import { relayAvailability } from '../lib/relay.mjs'
 
 test('plugin apply registers adapter on llm and exposes routes', () => {
@@ -150,6 +151,101 @@ test('GET /readings/points lazily loads points when cache is empty', async () =>
     assert.equal(body.reading.value.count, 3)
     assert.equal(body.reading.value.pointsCount, 2)
     assert.equal(body.reading.value.connectorsCount, 1)
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('GET /readings/points retries stale values, backs off on failure, and recovers on force', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-points-refresh-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const routes = new Map()
+    const plugin = apply({
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    const acc = accountFromPastedCookie({ cookie: 'sessionid=s10; uid_tt=100000000010' })
+    await saveCapturedAccount(acc, { store: plugin.store })
+    const id = accountIdOf(acc)
+    const get = async () => {
+      let text = ''
+      await routes.get(API_PREFIX + '/readings/points').handler(
+        { method: 'GET' },
+        { writeHead() {}, end(t) { text = String(t) } },
+      )
+      return JSON.parse(text)
+    }
+    const post = async (body) => {
+      let text = ''
+      await routes.get(API_PREFIX + '/readings/points').handler(
+        { method: 'POST', async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(body)) } },
+        { writeHead() {}, end(t) { text = String(t) } },
+      )
+      return JSON.parse(text)
+    }
+
+    let calls = 0
+    plugin.adapter.fetchImpl = async () => { calls += 1; throw new Error('上游瞬时失败') }
+    const first = await get()
+    assert.equal(first.ok, true)
+    assert.equal(first.reading.value, null)
+    assert.match(first.reading.error, /上游瞬时失败/)
+    await get()
+    assert.equal(calls, 1, 'GET within failure backoff must not hit upstream again')
+
+    plugin.adapter.fetchImpl = async () => new Response(JSON.stringify({ data: { points: [{ id: 'p1' }, { id: 'p2' }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    const forced = await post({ force: true })
+    assert.equal(forced.ok, true)
+    assert.equal(forced.value.count, 2)
+    assert.equal((await get()).reading.value.count, 2)
+
+    invalidateReadings(id)
+    plugin.adapter.fetchImpl = async () => new Response(JSON.stringify({ data: { points: [{ id: 'p1' }, { id: 'p2' }, { id: 'p3' }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+    const refreshed = await get()
+    assert.equal(refreshed.reading.value.count, 3, 'GET must refresh a stale cached reading')
+  } finally {
+    invalidateReadings()
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('POST /settings toggles showPointsCapsule and /status reflects it immediately', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-capsule-toggle-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const edited = []
+    const entry = { id: 'include:dsh-connect-doubaowork' }
+    const routes = new Map()
+    apply({
+      fiber: { entry },
+      get(key) { return key === 'configEditor' ? { async edit(e, change) { edited.push(change({ maxConcurrent: 1 })) } } : null },
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, {})
+    const call = async (suffix, method, body) => {
+      let text = ''
+      await routes.get(API_PREFIX + suffix).handler(
+        { method, async *[Symbol.asyncIterator]() { yield JSON.stringify(body) } },
+        { writeHead() {}, end(t) { text = String(t) } },
+      )
+      return JSON.parse(text)
+    }
+    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, true)
+    const saved = await call('/settings', 'POST', { showPointsCapsule: false })
+    assert.equal(saved.ok, true)
+    assert.equal(saved.config.showPointsCapsule, false)
+    assert.equal(edited[0].showPointsCapsule, false)
+    assert.equal((await call('/status', 'GET')).config.showPointsCapsule, false)
+    assert.equal((await call('/settings', 'GET')).config.showPointsCapsule, false)
   } finally {
     if (prevHome === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = prevHome
