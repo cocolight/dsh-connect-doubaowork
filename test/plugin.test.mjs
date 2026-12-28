@@ -305,3 +305,96 @@ test('POST /settings persists runtime options and strips the retired capsule key
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('POST /settings validates runtime values before persisting and rejects non-editable keys', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-settings-validation-'))
+  const prevHome = process.env.DSH_HOME
+  process.env.DSH_HOME = dir
+  try {
+    const routes = new Map()
+    const edited = []
+    let failEdit = false
+    const entry = { id: 'include:dsh-connect-doubaowork' }
+    const plugin = apply({
+      fiber: { entry },
+      get(key) {
+        if (key !== 'configEditor') return null
+        return {
+          async edit(e, change) {
+            if (failEdit) throw new Error('模拟写入失败')
+            edited.push({ entry: e, config: change({ ...plugin.config }) })
+          },
+        }
+      },
+      effect() {},
+      llm: { registerAdapter() { return () => {} } },
+      webServer: { register(route) { routes.set(route.path, route); return () => {} } },
+    }, { cdpPort: 9444, autoRefreshMinutes: 30, riskCooldownMinutes: 60, deepThink: false })
+    const call = async (suffix, method, body) => {
+      let status = 0
+      let text = ''
+      await routes.get(API_PREFIX + suffix).handler(
+        { method, async *[Symbol.asyncIterator]() { yield JSON.stringify(body) } },
+        { writeHead(s) { status = s }, end(t) { text = String(t) } },
+      )
+      return { status, body: JSON.parse(text) }
+    }
+
+    const invalidPatches = [
+      { maxConcurrent: 0 }, { maxConcurrent: 5 }, { maxConcurrent: 2.5 }, { maxConcurrent: '2' },
+      { minIntervalMs: -1 }, { minIntervalMs: 60001 }, { jitterMs: 15001 },
+      { idleTimeoutSeconds: 4 }, { requestTimeoutSeconds: 1801 }, { requestTimeoutSeconds: null },
+      { autoRelayFallback: 'yes' }, { estimateUsage: 1 }, { defaultEffort: 'ultra' },
+      { cdpPort: 9555 }, { autoRefreshMinutes: 5 }, { riskCooldownMinutes: 1 }, { deepThink: true },
+    ]
+    for (const patch of invalidPatches) {
+      const result = await call('/settings', 'POST', patch)
+      assert.equal(result.status, 400, 'invalid patch must be rejected: ' + JSON.stringify(patch))
+      assert.equal(result.body.ok, false)
+    }
+    assert.equal(edited.length, 0, 'no invalid or non-editable patch reaches configEditor.edit')
+    let current = (await call('/settings', 'GET')).body.config
+    assert.equal(current.maxConcurrent, 1)
+    assert.equal(current.minIntervalMs, 1500)
+    assert.equal(current.jitterMs, 500)
+    assert.equal(current.idleTimeoutSeconds, 45)
+    assert.equal(current.requestTimeoutSeconds, 120)
+    assert.equal(current.cdpPort, 9444, 'existing config-file-only values remain intact')
+    assert.equal(current.autoRefreshMinutes, 30)
+    assert.equal(current.riskCooldownMinutes, 60)
+    assert.equal(current.deepThink, false)
+
+    const valid = { maxConcurrent: 4, minIntervalMs: 0, jitterMs: 15000, idleTimeoutSeconds: 600, requestTimeoutSeconds: 1800 }
+    const saved = await call('/settings', 'POST', valid)
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.ok, true)
+    assert.equal(edited.length, 1)
+    for (const [key, value] of Object.entries(valid)) {
+      assert.equal(saved.body.config[key], value)
+      assert.equal(plugin.config[key], value)
+      assert.equal(edited[0].config[key], value)
+    }
+    assert.equal(edited[0].config.cdpPort, 9444, 'updates preserve non-editable fields already in the config file')
+    assert.equal(edited[0].config.autoRefreshMinutes, 30)
+    current = (await call('/settings', 'GET')).body.config
+    assert.equal(current.maxConcurrent, 4)
+    assert.equal(current.requestTimeoutSeconds, 1800)
+
+    const retired = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false })
+    assert.equal(retired.status, 200)
+    assert.equal(retired.body.config.estimateUsage, false)
+    assert.equal('showPointsCapsule' in retired.body.config, false)
+    assert.equal('showPointsCapsule' in edited[1].config, false)
+
+    failEdit = true
+    const failed = await call('/settings', 'POST', { maxConcurrent: 1 })
+    assert.equal(failed.status, 400)
+    assert.equal(failed.body.ok, false)
+    assert.match(failed.body.error, /模拟写入失败/)
+    assert.equal((await call('/settings', 'GET')).body.config.maxConcurrent, 4, 'a persistence failure must not change the live config')
+  } finally {
+    if (prevHome === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = prevHome
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

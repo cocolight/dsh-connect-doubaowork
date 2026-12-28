@@ -7,7 +7,7 @@
  */
 import { readFileSync } from 'node:fs'
 import { DoubaoWorkAdapter } from './lib/adapter.mjs'
-import { Config, readConfig as parseConfig } from './lib/config.mjs'
+import { Config, EDITABLE_CONFIG_KEYS, readConfig as parseConfig } from './lib/config.mjs'
 import { createHostCredentialBackend } from './lib/credentials.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
@@ -25,6 +25,8 @@ export const PROVIDER = 'doubaowork-v2'
 export const PROVIDER_NAME = '豆包工作'
 export const API_PREFIX = '/plugins/dsh-connect-doubaowork'
 export const inject = ['llm', 'webServer', 'credentials', 'configEditor']
+
+const EDITABLE_SETTINGS = new Set(EDITABLE_CONFIG_KEYS)
 
 const PACKAGE_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '') } catch { return '' }
@@ -457,8 +459,13 @@ export function apply(ctx, rawConfig = {}) {
           return rest
         }
         const patchBody = withoutRetired(body)
-        await editor.edit(entry, (current) => ({ ...withoutRetired(current), ...patchBody }))
-        const next = parseConfig({ ...config, ...patchBody })
+        const blocked = Object.keys(patchBody).find((key) => !EDITABLE_SETTINGS.has(key))
+        if (blocked) return json(res, 400, { ok: false, error: `配置项 ${blocked} 不支持在设置页修改。` })
+        // Validate the full merged candidate before touching persisted config.
+        const next = parseConfig({ ...withoutRetired(config), ...patchBody })
+        const persistedPatch = {}
+        for (const key of Object.keys(patchBody)) persistedPatch[key] = next[key]
+        await editor.edit(entry, (current) => ({ ...withoutRetired(current), ...persistedPatch }))
         Object.assign(config, next)
         invalidateReadings()
         emitModelsUpdated()
