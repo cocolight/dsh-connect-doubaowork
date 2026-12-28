@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { candidateAccounts, cooldownOf, markFailure, markSuccess, queryForAccount } from '../lib/pool.mjs'
+import { candidateAccounts, clearAllCooldowns, clearCooldown, cooldownOf, markFailure, markSuccess, queryForAccount, selectCandidates } from '../lib/pool.mjs'
 import { accountIdOf, deriveDeviceId } from '../lib/identity.mjs'
 import { UpstreamError } from '../lib/upstream.mjs'
 
@@ -51,4 +51,41 @@ test('account-specific failure cools down only that account; network error ignor
   assert.equal(cooldownOf(id), undefined)
   markFailure(id, new UpstreamError('net', { code: 'network_error' }))
   assert.equal(cooldownOf(id), undefined)
+})
+
+test('selectCandidates tiers thread owner, active default, then stable member order and honours pool policy', () => {
+  const a = acc('100000000011')
+  const b = acc('100000000012')
+  const c = acc('100000000013')
+  const d = acc('100000000014')
+  d.disabled = true
+  const e = acc('100000000015')
+  const ids = [a, b, c, d, e].map(accountIdOf)
+  const state = { accounts: [a, b, c, d, e], account: c }
+  for (const enabled of [true, false]) {
+    state.pool = { enabled, members: [ids[0], ids[1], ids[2], ids[3]] }
+    const fromThread = selectCandidates(state, { threadAccountId: ids[1], activeAccountId: ids[2] }).map(accountIdOf)
+    if (enabled) assert.deepEqual(fromThread, [ids[1], ids[2], ids[0]])
+    else assert.deepEqual(fromThread, [ids[1]], 'without auto-switch an existing thread never borrows a standby')
+    const fresh = selectCandidates(state, { activeAccountId: ids[2] }).map(accountIdOf)
+    if (enabled) assert.deepEqual(fresh, [ids[2], ids[0], ids[1]])
+    else assert.deepEqual(fresh, [ids[2]], 'a new thread uses only its default when auto-switch is off')
+  }
+  state.pool.enabled = true
+  const blocked = selectCandidates(state, { threadAccountId: ids[1], activeAccountId: ids[2], isUnavailable: (id) => id === ids[1] || id === ids[2] })
+  assert.deepEqual(blocked.map(accountIdOf), [ids[0]])
+})
+
+test('clearing one pool cooldown leaves other accounts cooling', () => {
+  clearAllCooldowns()
+  const a = 'pool-clear-a-' + Date.now()
+  const b = 'pool-clear-b-' + Date.now()
+  markFailure(a, new UpstreamError('rate', { code: '710022005', kind: 'rate-limit' }))
+  markFailure(b, new UpstreamError('challenge', { code: '710010702', kind: 'challenge' }))
+  assert.equal(cooldownOf(a)?.kind, 'rate-limit')
+  assert.equal(cooldownOf(b)?.kind, 'challenge')
+  clearCooldown(a)
+  assert.equal(cooldownOf(a), undefined)
+  assert.ok(cooldownOf(b)?.until > Date.now())
+  clearAllCooldowns()
 })
