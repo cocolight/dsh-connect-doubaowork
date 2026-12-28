@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { fetchQuota, fetchPoints, normalizeQuota, parseChatPageModels } from '../lib/upstream.mjs'
+import { fetchQuota, fetchPoints, normalizeQuota, parseChatPageModels, quotaHasUsableEntitlement } from '../lib/upstream.mjs'
 import { invalidateReadings, readQuota, readPoints, readMenu, readingSnapshot } from '../lib/readings.mjs'
 
 const account = {
@@ -45,6 +45,17 @@ test('normalizeQuota parses comma-grouped upstream amounts and distinguishes mis
   assert.equal(missing.remainingAmount, null)
   assert.equal(missing.totalAmount, null)
   assert.deepEqual({ total: missing.windows[0].total, used: missing.windows[0].used, remaining: missing.windows[0].remaining, percent: missing.windows[0].percent, endTime: missing.windows[0].endTime }, { total: null, used: null, remaining: null, percent: null, endTime: null })
+})
+
+test('normalizeQuota preserves a percentage-only plan window without fabricating absolute balances', () => {
+  const actual = normalizeQuota({ data: { subscription_quota: {
+    feature_group_name: '月度额度',
+    window_limits: [{ used_percent: 19, window_type: 4, end_time: 1799999999000 }],
+  } } })
+  assert.equal(actual.remainingAmount, null, 'absent top-level remaining stays missing')
+  assert.equal(actual.totalAmount, null, 'absent top-level total stays missing')
+  assert.deepEqual(actual.windows, [{ name: '月度额度', windowType: '4', total: null, used: null, remaining: null, percent: 19, endTime: 1799999999000 }])
+  assert.equal(quotaHasUsableEntitlement(actual), true, 'a percentage-only entitlement window remains usable')
 })
 
 test('parseChatPageModels extracts office menu entries', () => {
