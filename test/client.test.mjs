@@ -918,6 +918,11 @@ test('Account presentation uses scoped DSH theme tokens, calm semantic states, a
     const styleNode = findHost(rootNode, (node) => node.tag === 'style')[0]
     assert.equal(findHost(rootNode, (node) => node.tag === 'style').length, 1, 'one scoped stylesheet is rendered')
     const css = styleNode.children.map(String).join('')
+    const ruleBody = (selector, source = css) => {
+      const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+      const match = source.match(new RegExp(escaped + '\\s*\\{([^}]*)\\}'))
+      return match ? match[1].replace(/\s+/g, ' ').trim() : ''
+    }
     for (const token of [
       '--dsw-alias-settings-card-fill', '--dsw-alias-settings-card-stroke', '--dsw-alias-label-primary', '--dsw-alias-label-secondary',
       '--dsw-alias-label-tertiary', '--dsw-alias-interactive-bg-hover', '--dsw-alias-border-l1', '--dsw-alias-state-business-primary',
@@ -928,7 +933,20 @@ test('Account presentation uses scoped DSH theme tokens, calm semantic states, a
     }
     assert.ok(css.includes('.dbw-acc-card') && css.includes('.dbw-acc-btn-primary') && css.includes('.dbw-acc-switch-control'))
     assert.ok(css.includes(':focus-visible') && css.includes('prefers-reduced-motion: reduce'), 'keyboard focus and reduced-motion safeguards are declared')
-    assert.ok(css.includes('@media (hover: hover)') && css.includes('grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));'), 'hover states and an adaptive two-column grid are declared')
+    assert.ok(css.includes('@media (hover: hover)') && css.includes('grid-template-columns: repeat(auto-fit, minmax(min(100%, 260px), 1fr));'), 'hover states and an adaptive compact multi-column grid are declared')
+    assert.ok(ruleBody('.dbw-acc-grid').includes('gap: 10px'), 'account grid gap is tightened to 10px')
+    const cardRule = ruleBody('.dbw-acc-card')
+    for (const declaration of ['gap: 8px', 'padding: 12px', 'border-radius: 12px']) {
+      assert.ok(cardRule.includes(declaration), 'compact account card is missing declaration: ' + declaration)
+    }
+    assert.ok(ruleBody('.dbw-acc-metric--primary .dbw-acc-metric-value').includes('font-size: 22px'), 'primary quota value uses the compact 22px size')
+    assert.ok(ruleBody('.dbw-acc-metric--secondary .dbw-acc-metric-value').includes('font-size: 13px'), 'secondary points value uses the compact 13px size')
+    assert.ok(ruleBody('.dbw-acc-btn').includes('height: 26px'), 'card action buttons use the compact 26px height')
+    assert.ok(ruleBody('.dbw-acc-btn-danger').includes('height: 26px'), 'remove confirmation keeps the compact action height')
+    const narrowCss = css.slice(css.indexOf('@media (max-width: 460px)'))
+    assert.ok(narrowCss.length > 0 && narrowCss.length < css.length, 'narrow-screen overrides are declared')
+    assert.ok(ruleBody('.dbw-acc-card', narrowCss).includes('padding: 12px'), 'narrow screens keep the compact card padding instead of expanding it')
+    assert.ok(ruleBody('.dbw-acc-metric--primary .dbw-acc-metric-value', narrowCss).includes('font-size: 20px'), 'narrow screens scale the primary value down to 20px')
     assert.ok(css.includes('@keyframes dbw-acc-spin') && !/(?:scale|ripple)\(/.test(css), 'only the target button spinner animates, with no press scale or ripple')
     assert.equal(findHost(rootNode, (node) => node.props && node.props.style).length, 0, 'account presentation is class based instead of scattered inline colors')
 
