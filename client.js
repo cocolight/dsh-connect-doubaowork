@@ -58,8 +58,31 @@ window.__ModuleLoader__.load({
       poolEmpty: '尚未配置账号，请使用上方登录入口。',
       accountDisabled: '（禁用）',
       accountCooling: '（冷却）',
+      currentAccount: '当前账号',
       setActive: '设为当前',
       remove: '移除',
+      accountQuotaLine: '额度：套餐剩余 {remaining} · 额度窗口 {windows} 个',
+      accountPointsLine: '点数/技能：{points}',
+      remainingQuota: '剩余额度：{remaining}',
+      quotaUpstreamMissing: '上游未返回',
+      quotaNotFetched: '额度：未刷新，点击「刷新额度」读取。',
+      pointsNotFetched: '点数与技能：未刷新，点击「刷新点数」读取。',
+      pointsUpstreamMissing: '点数与技能：上游未返回相应列表。',
+      pointsRecordsOnly: '点数记录：{value} 条',
+      pointsRecordsMissing: '点数记录：上游未返回',
+      skillsConnectorsOnly: '技能/连接器：{value} 个',
+      skillsConnectorsMissing: '技能/连接器：上游未返回',
+      readingUnavailable: '暂无可用数据',
+      quotaWindowTitle: '额度窗口（{count}）',
+      quotaWindowUnnamed: '额度窗口',
+      quotaWindowRemaining: '剩余 {value}',
+      quotaWindowTotal: '总额 {value}',
+      quotaWindowUsed: '已用 {value}',
+      quotaWindowPercent: '上游比例 {value}%',
+      quotaWindowExpires: '到期 {time}',
+      quotaWindowNoValues: '上游未返回明细数值',
+      readingUpdatedAt: '读取于 {time}',
+      readingFailed: '读取失败：{error}',
       quotaTitle: '只读额度与点数',
       quotaLine: '套餐剩余：{remaining} | 额度窗口：{windows} 个 | 点数/技能：{points}',
       notRefreshed: '未刷新',
@@ -195,8 +218,31 @@ window.__ModuleLoader__.load({
       poolEmpty: 'No account configured. Use a sign-in option above.',
       accountDisabled: ' (disabled)',
       accountCooling: ' (cooling)',
+      currentAccount: 'Current account',
       setActive: 'Set active',
       remove: 'Remove',
+      accountQuotaLine: 'Quota: plan remaining {remaining} · {windows} windows',
+      accountPointsLine: 'Points/skills: {points}',
+      remainingQuota: 'Remaining quota: {remaining}',
+      quotaUpstreamMissing: 'not returned by upstream',
+      quotaNotFetched: 'Quota: not refreshed; click "Refresh quota".',
+      pointsNotFetched: 'Points and skills: not refreshed; click "Refresh points".',
+      pointsUpstreamMissing: 'Points and skills: upstream did not return the lists.',
+      pointsRecordsOnly: 'Point records: {value}',
+      pointsRecordsMissing: 'Point records: not returned by upstream',
+      skillsConnectorsOnly: 'Skills/connectors: {value}',
+      skillsConnectorsMissing: 'Skills/connectors: not returned by upstream',
+      readingUnavailable: 'No data available',
+      quotaWindowTitle: 'Quota windows ({count})',
+      quotaWindowUnnamed: 'Quota window',
+      quotaWindowRemaining: 'remaining {value}',
+      quotaWindowTotal: 'total {value}',
+      quotaWindowUsed: 'used {value}',
+      quotaWindowPercent: 'upstream percentage {value}%',
+      quotaWindowExpires: 'expires {time}',
+      quotaWindowNoValues: 'upstream returned no detail values',
+      readingUpdatedAt: 'Read at {time}',
+      readingFailed: 'Read failed: {error}',
       quotaTitle: 'Read-only quota and points',
       quotaLine: 'Plan remaining: {remaining} | Quota windows: {windows} | Points/skills: {points}',
       notRefreshed: 'Not refreshed',
@@ -299,8 +345,11 @@ window.__ModuleLoader__.load({
       btn: { padding: '5px 12px', border: '1px solid #d0d7de', borderRadius: 6, background: '#f6f8fa', cursor: 'pointer', fontSize: 13 },
       btnPrimary: { padding: '5px 12px', border: '1px solid #0969da', borderRadius: 6, background: '#0969da', color: '#fff', cursor: 'pointer', fontSize: 13 },
       badge: { padding: '2px 8px', borderRadius: 999, background: '#eef3ff', fontSize: 12 },
+      badgeActive: { padding: '2px 8px', borderRadius: 999, background: '#dafbe1', color: '#116329', fontSize: 12, fontWeight: 600 },
       muted: { color: '#57606a', fontSize: 12 },
       card: { border: '1px solid #d0d7de', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
+      accountCard: { border: '1px solid #d0d7de', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
+      accountReadings: { display: 'flex', flexDirection: 'column', gap: 4 },
       noteOk: { color: '#1a7f37', fontSize: 12 },
       noteErr: { color: '#cf222e', fontSize: 12 },
       tabs: { display: 'flex', flexWrap: 'wrap', gap: 4, borderBottom: '1px solid #d0d7de' },
@@ -423,12 +472,67 @@ window.__ModuleLoader__.load({
       }
 
       if (!status) return h('div', { style: styles.panel }, t('loading'))
-      const cfg = status.config || {}
-      const readings = status.readings || {}
-      const quota = readings.quota && readings.quota.value
-      const points = readings.points && readings.points.value
       const pool = Array.isArray(status.pool) ? status.pool : []
-      const notRefreshed = t('notRefreshed')
+      const isNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
+      const formatReadingTime = (at) => {
+        if (!at || !Number.isFinite(Number(at))) return ''
+        try { return new Date(Number(at)).toLocaleString() } catch { return String(at) }
+      }
+      const formatAmount = (value) => isNumber(value) ? Number(value).toLocaleString('en-US', { maximumFractionDigits: 20 }) : ''
+      const readSuffix = (snap) => {
+        const time = snap && snap.at ? formatReadingTime(snap.at) : ''
+        return time ? ' · ' + t('readingUpdatedAt', { time }) : ''
+      }
+      const errorLine = (snap) => snap && snap.error
+        ? h('div', { key: 'error', role: 'status', style: styles.warning }, '⚠ ' + t('readingFailed', { error: String(snap.error).slice(0, 160) }))
+        : null
+      const quotaWindowLine = (window) => {
+        const parts = []
+        if (isNumber(window.remaining)) parts.push(t('quotaWindowRemaining', { value: formatAmount(window.remaining) }))
+        if (isNumber(window.total)) parts.push(t('quotaWindowTotal', { value: formatAmount(window.total) }))
+        if (isNumber(window.used)) parts.push(t('quotaWindowUsed', { value: formatAmount(window.used) }))
+        if (isNumber(window.percent)) parts.push(t('quotaWindowPercent', { value: formatAmount(window.percent) }))
+        const expiry = isNumber(window.endTime) && Number(window.endTime) > 0 ? formatReadingTime(Number(window.endTime)) : ''
+        if (expiry) parts.push(t('quotaWindowExpires', { time: expiry }))
+        return String(window.name || t('quotaWindowUnnamed')) + ': ' + (parts.length ? parts.join(' · ') : t('quotaWindowNoValues'))
+      }
+      const quotaReadingLines = (snap) => {
+        const quota = snap && snap.value
+        const error = errorLine(snap)
+        if (!quota || typeof quota !== 'object') {
+          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('quotaNotFetched')), error]
+        }
+        const windows = Array.isArray(quota.windows) ? quota.windows : []
+        let remaining = isNumber(quota.remainingAmount) ? Number(quota.remainingAmount) : null
+        if (remaining === null && windows.length === 1 && isNumber(windows[0].remaining)) remaining = Number(windows[0].remaining)
+        const main = t('remainingQuota', { remaining: remaining === null ? t('quotaUpstreamMissing') : formatAmount(remaining) }) + readSuffix(snap)
+        const out = [h('div', { key: 'value', style: styles.muted }, main)]
+        if (windows.length) {
+          out.push(h('div', { key: 'windows-title', style: styles.muted }, t('quotaWindowTitle', { count: windows.length })))
+          windows.forEach((window, index) => out.push(h('div', { key: 'window-' + index, style: { ...styles.muted, paddingLeft: 10 } }, quotaWindowLine(window))))
+        }
+        if (error) out.push(error)
+        return out
+      }
+      const pointsReadingLines = (snap) => {
+        const points = snap && snap.value
+        const error = errorLine(snap)
+        if (!points || typeof points !== 'object') {
+          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('pointsNotFetched')), error]
+        }
+        let pointCount = null
+        let connectorCount = null
+        if (points.available !== false) {
+          const hasCount = (name) => Object.prototype.hasOwnProperty.call(points, name)
+          pointCount = hasCount('pointsCount') ? (isNumber(points.pointsCount) ? Number(points.pointsCount) : null) : (Array.isArray(points.points) ? points.points.length : null)
+          connectorCount = hasCount('connectorsCount') ? (isNumber(points.connectorsCount) ? Number(points.connectorsCount) : null) : (Array.isArray(points.connectors) ? points.connectors.length : null)
+        }
+        const main = [
+          pointCount === null ? t('pointsRecordsMissing') : t('pointsRecordsOnly', { value: formatAmount(pointCount) }),
+          connectorCount === null ? t('skillsConnectorsMissing') : t('skillsConnectorsOnly', { value: formatAmount(connectorCount) }),
+        ].join(' · ') + readSuffix(snap)
+        return [h('div', { key: 'value', style: styles.muted }, main), error]
+      }
       const jobLine = authJob && authJob.status !== 'idle'
         ? h('div', { style: styles.muted }, authJob.status === 'waiting' ? t('jobWaiting') : authJob.status === 'capturing' ? t('jobCapturing') : authJob.status === 'done' ? t('jobDone') : (authJob.error || t('loginFailed')))
         : null
@@ -449,23 +553,30 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.row }, h('strong', null, t('poolTitle')), h('span', { style: styles.muted }, t('poolCount', { count: pool.length }))),
           pool.length === 0
             ? h('div', { style: styles.muted }, t('poolEmpty'))
-            : pool.map((a, i) => h('div', { key: a.id || i, style: styles.row },
-                h('span', { style: styles.badge }, String(a.id || '').slice(0, 8) + ' · ' + (a.source || 'unknown') + (a.disabled ? t('accountDisabled') : '') + (a.cooldown ? t('accountCooling') : '')),
-                h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => switchAccount(a.id) }, t('setActive')),
-                h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => removeAccount(a.id) }, t('remove'))
-              ))
-        ),
-        h('div', { style: styles.card },
-          h('div', { style: styles.row }, h('strong', null, t('quotaTitle'))),
-          h('div', { style: styles.muted }, t('quotaLine', {
-            remaining: quota && quota.remainingAmount !== null && quota.remainingAmount !== undefined ? quota.remainingAmount : notRefreshed,
-            windows: (quota && quota.windows && quota.windows.length) || 0,
-            points: points ? (points.count ?? 0) : notRefreshed,
-          })),
-          h('div', { style: { ...styles.row, marginTop: 8 } },
-            h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run('quota', () => request('/readings/quota', t, 'POST', { force: true })) }, busy === 'quota' ? t('refreshing') : t('refreshQuota')),
-            h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run('points', () => request('/readings/points', t, 'POST', { force: true })) }, busy === 'points' ? t('refreshing') : t('refreshPoints'))
-          )
+            : pool.map((a, i) => {
+                const rowReadings = a.readings || {}
+                const quotaSnap = rowReadings.quota || null
+                const pointsSnap = rowReadings.points || null
+                const shortId = String(a.id || '').slice(0, 8)
+                const quotaBusyKey = 'quota:' + a.id
+                const pointsBusyKey = 'points:' + a.id
+                return h('div', { key: a.id || i, style: styles.accountCard },
+                  h('div', { style: styles.row },
+                    a.active ? h('span', { style: styles.badgeActive }, t('currentAccount')) : null,
+                    h('span', { style: styles.badge }, shortId + ' · ' + (a.source || 'unknown') + (a.disabled ? t('accountDisabled') : '') + (a.cooldown ? t('accountCooling') : '')),
+                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => switchAccount(a.id) }, t('setActive')),
+                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => removeAccount(a.id) }, t('remove'))
+                  ),
+                  h('div', { style: styles.accountReadings, role: 'group', 'aria-label': shortId + ' · ' + t('quotaTitle') },
+                    quotaReadingLines(quotaSnap),
+                    pointsReadingLines(pointsSnap)
+                  ),
+                  h('div', { style: styles.row },
+                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run(quotaBusyKey, () => request('/readings/quota', t, 'POST', { force: true, accountId: a.id })) }, busy === quotaBusyKey ? t('refreshing') : t('refreshQuota')),
+                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run(pointsBusyKey, () => request('/readings/points', t, 'POST', { force: true, accountId: a.id })) }, busy === pointsBusyKey ? t('refreshing') : t('refreshPoints'))
+                  )
+                )
+              })
         )
       )
     }

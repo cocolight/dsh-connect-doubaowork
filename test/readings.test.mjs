@@ -18,6 +18,35 @@ test('normalizeQuota extracts remaining/windows', () => {
   assert.equal(q.windows[0].remaining, 80)
 })
 
+test('normalizeQuota parses comma-grouped upstream amounts and distinguishes missing fields from NaN', () => {
+  const actual = normalizeQuota({ data: {
+    quota_remaining_amount: '6,705',
+    member_info: { hasActiveSubscription: false },
+    incentive_quota_section: { window_limit_groups: [{
+      feature_group_name: '活动赠送额度',
+      window_limits: [{ total_amount: '6,900', used_amount: '195', used_percent: 2, window_type: 3, end_time: 1799389430754 }],
+    }] },
+  } })
+  assert.equal(actual.remainingAmount, 6705)
+  assert.equal(actual.totalAmount, null, 'missing top-level total must not be fabricated as zero')
+  assert.equal(actual.windows.length, 1)
+  assert.deepEqual(actual.windows[0], {
+    name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: 1799389430754,
+  })
+  for (const value of [actual.remainingAmount, actual.windows[0].total, actual.windows[0].used, actual.windows[0].remaining, actual.windows[0].percent, actual.windows[0].endTime]) {
+    assert.ok(Number.isFinite(value), 'normalized quota values must serialize as finite numbers')
+  }
+  assert.equal(normalizeQuota({ data: { quota_remaining_amount: '6,705.5' } }).remainingAmount, 6705.5)
+
+  const missing = normalizeQuota({ data: {
+    quota_remaining_amount: '6,70x', quota_total_amount: 'Infinity',
+    window_limits: [{ total_amount: '--', used_amount: '1e309', used_percent: 'NaN%', end_time: 'not-a-time' }],
+  } })
+  assert.equal(missing.remainingAmount, null)
+  assert.equal(missing.totalAmount, null)
+  assert.deepEqual({ total: missing.windows[0].total, used: missing.windows[0].used, remaining: missing.windows[0].remaining, percent: missing.windows[0].percent, endTime: missing.windows[0].endTime }, { total: null, used: null, remaining: null, percent: null, endTime: null })
+})
+
 test('parseChatPageModels extracts office menu entries', () => {
   const menu = { menuConfV2: { mode_list: { item_list: [{ mode_id: '3', default_conversation_mode: 'office', model_list: { item_list: [{ model_item_key: 'work-auto', name: '豆包工作', model_extra_params: { total_window_size: 300000 }, tag_list: [{ tag_text: '倍率 1x' }] }] } }] } } }
   const html = `<html><script>window.__STATE__ = {"modeSelectData":${JSON.stringify(menu)}};</script></html>`
@@ -43,6 +72,62 @@ test('readQuota / readPoints cache with TTL and reflect snapshot', async () => {
   assert.equal(snap.quota.value.remainingAmount, 10)
   invalidateReadings(id)
   assert.equal(readingSnapshot(id).quota.value, null)
+})
+
+test('readings remain isolated by account and kind, and invalidating one account keeps the other', async () => {
+  const stamp = Date.now()
+  const idA = 'acct-iso-a-' + stamp
+  const idB = 'acct-iso-b-' + stamp
+  const calls = { a: 0, b: 0 }
+  const respond = (remaining, points) => new Response(JSON.stringify({ data: {
+    quota_remaining_amount: remaining, quota_total_amount: 100,
+    points: Array.from({ length: points }, (_, i) => ({ id: 'p' + i })),
+  } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const fetchA = async () => { calls.a += 1; return respond(10, 1) }
+  const fetchB = async () => { calls.b += 1; return respond(20, 2) }
+
+  const [quotaA, quotaB] = await Promise.all([
+    readQuota({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA }),
+    readQuota({ ...account, cookies: { uid_tt: '100000000102' } }, idB, { fetchImpl: fetchB }),
+  ])
+  assert.equal(quotaA.remainingAmount, 10)
+  assert.equal(quotaB.remainingAmount, 20)
+  const [pointsA, pointsB] = await Promise.all([
+    readPoints({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA }),
+    readPoints({ ...account, cookies: { uid_tt: '100000000102' } }, idB, { fetchImpl: fetchB }),
+  ])
+  assert.equal(pointsA.count, 1)
+  assert.equal(pointsB.count, 2)
+  assert.deepEqual(calls, { a: 2, b: 2 }, 'each account and kind performs its own read')
+
+  await readQuota({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA })
+  assert.equal(calls.a, 2, 'a fresh quota read reuses only its own cached slot')
+  assert.equal(readingSnapshot(idA).points.value.count, 1)
+  assert.equal(readingSnapshot(idB).points.value.count, 2)
+
+  invalidateReadings(idA)
+  assert.equal(readingSnapshot(idA).quota.value, null)
+  assert.equal(readingSnapshot(idA).points.value, null)
+  assert.equal(readingSnapshot(idB).quota.value.remainingAmount, 20, 'other account cache must survive')
+  assert.equal(readingSnapshot(idB).points.value.count, 2)
+  invalidateReadings(idB)
+})
+
+test('an in-flight reading invalidated while loading cannot repopulate the cleared account cache', async () => {
+  const id = 'acct-invalidate-race-' + Date.now()
+  let release
+  const fetchImpl = () => new Promise((resolve) => { release = resolve })
+  const pending = readQuota(account, id, { fetchImpl })
+  assert.equal(typeof release, 'function', 'fetch must be waiting before invalidation')
+  invalidateReadings(id)
+  release(new Response(JSON.stringify({ data: { quota_remaining_amount: 55, quota_total_amount: 100 } }), { status: 200, headers: { 'content-type': 'application/json' } }))
+  const result = await pending
+  assert.equal(result.remainingAmount, 55, 'the original caller still receives its response')
+  const snap = readingSnapshot(id)
+  assert.equal(snap.quota.value, null, 'stale in-flight result must not be written back')
+  assert.equal(snap.quota.at, 0)
+  assert.equal(snap.quota.error, '')
+  invalidateReadings(id)
 })
 
 test('readMenu parses model catalog from page html', async () => {
@@ -78,6 +163,31 @@ test('fetchPoints counts points + connectors from data', async () => {
   assert.equal(p.count, 3)
   assert.equal(p.pointsCount, 1)
   assert.equal(p.connectorsCount, 2)
+})
+
+test('fetchPoints keeps point records and skill connectors separate for the real upstream shape', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ code: 0, data: { status: 'complete', points: [], connectors: [{ connector: { name: 'a' } }, { connector: { name: 'b' } }, { connector: { name: 'c' } }, { connector: { name: 'd' } }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const points = await readPoints(account, 'acct-points-shape-' + Date.now(), { fetchImpl })
+  assert.equal(points.available, true)
+  assert.equal(points.pointsCount, 0, 'zero point records is not an unrefreshed reading')
+  assert.equal(points.connectorsCount, 4)
+  assert.equal(points.count, 4, 'legacy total remains compatible but must not be displayed as a point balance')
+  assert.equal(points.status, 'complete')
+})
+
+test('fetchPoints marks an omitted list as unavailable instead of counting it as zero', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'complete', connectors: [{ id: 1 }, { id: 2 }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const points = await readPoints(account, 'acct-points-partial-' + Date.now(), { fetchImpl })
+  assert.equal(points.available, true)
+  assert.equal(points.pointsCount, null, 'omitted points must not be fabricated as zero')
+  assert.equal(points.connectorsCount, 2)
+  assert.deepEqual(points.points, [], 'legacy arrays remain compatible')
+
+  const emptyImpl = async () => new Response(JSON.stringify({ data: { status: 'complete' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const missing = await fetchPoints(account, { fetchImpl: emptyImpl })
+  assert.equal(missing.available, false)
+  assert.equal(missing.pointsCount, null)
+  assert.equal(missing.connectorsCount, null)
 })
 
 test('failed readings back off briefly and recover on force refresh', async () => {
