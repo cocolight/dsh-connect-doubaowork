@@ -463,12 +463,26 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ModelsTab({ t }) {
+    function normalizePreference(model, current, patch) {
+      const next = { ...current, ...patch }
+      next.efforts = (model.levels || []).filter((level) => next.efforts.includes(level))
+      if (!next.defaultEffort || !next.efforts.includes(next.defaultEffort)) {
+        next.defaultEffort = (model.defaultEffort && next.efforts.includes(model.defaultEffort)) ? model.defaultEffort : next.efforts[0]
+      }
+      return { visible: next.visible, supportsImages: next.supportsImages, efforts: next.efforts, defaultEffort: next.defaultEffort }
+    }
+
+    function ModelsTab({ t, refreshModelCatalog }) {
       const [data, setData] = React.useState(null)
       const [busy, setBusy] = React.useState('')
+      const [pending, setPending] = React.useState({})
       const [note, setNote] = React.useState(null)
       const [loadError, setLoadError] = React.useState('')
       const say = (ok, msg) => setNote({ ok, msg })
+      const anyPending = Object.keys(pending).length > 0
+      const notifyCatalog = () => {
+        if (typeof refreshModelCatalog === 'function') refreshModelCatalog()
+      }
       const loadModels = React.useCallback(() => {
         setLoadError('')
         request('/models', t).then((res) => {
@@ -482,9 +496,11 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { loadModels() }, [loadModels])
 
       const refreshCatalog = () => {
+        if (busy !== '' || anyPending) return
         setBusy('refresh'); say(true, t('processing'))
         request('/readings/menu', t, 'POST', { force: true }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
+          notifyCatalog()
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
@@ -494,9 +510,11 @@ window.__ModuleLoader__.load({
       }
 
       const saveGlobalDefault = (next) => {
+        if (busy !== '' || anyPending) return
         setBusy('global')
         request('/settings', t, 'POST', { defaultEffort: next }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
+          notifyCatalog()
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
@@ -512,15 +530,28 @@ window.__ModuleLoader__.load({
       }
 
       const savePreference = (model, current, patch) => {
-        const next = { ...current, ...patch }
-        next.efforts = (model.levels || []).filter((level) => next.efforts.includes(level))
-        if (!next.defaultEffort || !next.efforts.includes(next.defaultEffort)) next.defaultEffort = (model.defaultEffort && next.efforts.includes(model.defaultEffort)) ? model.defaultEffort : next.efforts[0]
-        const preference = { visible: next.visible, supportsImages: next.supportsImages, efforts: next.efforts, defaultEffort: next.defaultEffort }
-        setBusy('pref:' + model.key)
+        const key = model.key
+        if (busy !== '' || pending[key]) return
+        const previous = current
+        const preference = normalizePreference(model, current, patch)
+        setPending((prev) => ({ ...prev, [key]: true }))
+        setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: { key, ...preference } } } : prev)
         request('/model-preferences', t, 'POST', { key: model.key, preference }).then((res) => {
-          setBusy('')
-          if (!res || res.ok === false) { say(false, String((res && res.error) || t('operationFailed'))); return }
-          setData(res); say(true, t('done'))
+          setPending((prev) => {
+            if (!(key in prev)) return prev
+            const rest = { ...prev }
+            delete rest[key]
+            return rest
+          })
+          const saved = res && res.ok !== false && res.effective ? res.effective[key] : null
+          if (!saved) {
+            setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: previous } } : prev)
+            say(false, String((res && res.error) || t('operationFailed')))
+            return
+          }
+          setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: saved } } : prev)
+          say(true, t('done'))
+          notifyCatalog()
         })
       }
 
@@ -550,7 +581,7 @@ window.__ModuleLoader__.load({
         h(Note, { note }),
         h('div', { style: styles.row },
           h('strong', null, t('modelsSummary', { count: models.length, visible: visibleCount })),
-          h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: refreshCatalog }, busy === 'refresh' ? t('refreshing') : t('refreshMenu'))
+          h('button', { type: 'button', style: styles.btn, disabled: busy !== '' || anyPending, onClick: refreshCatalog }, busy === 'refresh' ? t('refreshing') : t('refreshMenu'))
         ),
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('upstreamLevelsHint')),
@@ -561,7 +592,7 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.card },
           h('label', { style: styles.row },
             h('strong', null, t('globalDefaultEffort')),
-            h('select', { style: styles.select, disabled: busy !== '', value: data.globalDefaultEffort || 'medium', onChange: (ev) => saveGlobalDefault(ev.target.value) },
+            h('select', { style: styles.select, disabled: busy !== '' || anyPending, value: data.globalDefaultEffort || 'medium', onChange: (ev) => saveGlobalDefault(ev.target.value) },
               h('option', { value: 'low' }, effortLabel(t, 'low')),
               h('option', { value: 'medium' }, effortLabel(t, 'medium')),
               h('option', { value: 'high' }, effortLabel(t, 'high')),
@@ -573,9 +604,10 @@ window.__ModuleLoader__.load({
         ),
         models.map((model) => {
           const current = profileOf(model)
-          const rowBusy = busy !== ''
+          const rowPending = Boolean(pending[model.key])
+          const rowBusy = busy !== '' || rowPending
           const lastVisible = current.visible && visibleCount <= 1
-          return h('div', { key: model.key, style: styles.modelRow },
+          return h('div', { key: model.key, style: styles.modelRow, 'aria-busy': rowPending ? 'true' : undefined },
             h('div', { style: styles.row },
               h('strong', null, model.name),
               model.rateText ? h('span', { style: styles.badge }, model.rateText) : null,
@@ -826,7 +858,7 @@ window.__ModuleLoader__.load({
     const TAB_LABEL_KEYS = { account: 'tabAccount', models: 'tabModels', capabilities: 'tabCapabilities', diagnostics: 'tabDiagnostics', sdk: 'tabSdk' }
     const TAB_COMPONENTS = { account: AccountTab, models: ModelsTab, capabilities: CapabilitiesTab, diagnostics: DiagnosticsTab, sdk: SdkTab }
 
-    function SettingsSection({ t: rawT }) {
+    function SettingsSection({ t: rawT, refreshModelCatalog }) {
       const t = translate(rawT)
       const [activeTab, setActiveTab] = React.useState('account')
       const safeTab = TAB_IDS.includes(activeTab) ? activeTab : 'account'
@@ -860,7 +892,7 @@ window.__ModuleLoader__.load({
           }, t(TAB_LABEL_KEYS[id])))
         ),
         h('div', { role: 'tabpanel', id: 'dw-tabpanel-' + safeTab, 'aria-labelledby': 'dw-tab-' + safeTab, style: styles.panel },
-          h(ActivePanel, { t })
+          h(ActivePanel, { t, refreshModelCatalog })
         )
       )
     }
@@ -870,6 +902,23 @@ window.__ModuleLoader__.load({
       inject: ['slots', 'locale'],
       apply(ctx) {
         const disposers = []
+        let refreshModelCatalog = () => {}
+        const bindModelDirectories = (scope) => {
+          const directories = scope && scope.modelDirectories
+          if (!directories || typeof directories.refreshCatalog !== 'function') return
+          refreshModelCatalog = () => {
+            try {
+              const task = directories.refreshCatalog()
+              if (task && typeof task.catch === 'function') task.catch(() => {})
+            } catch { /* catalog refresh is best-effort; Host events remain a fallback */ }
+          }
+        }
+        if (typeof ctx.inject === 'function') {
+          const disposeCatalog = ctx.inject(['modelDirectories'], (scope) => { bindModelDirectories(scope) })
+          if (typeof disposeCatalog === 'function') disposers.push(disposeCatalog)
+        } else {
+          bindModelDirectories(ctx)
+        }
         if (typeof ctx.locale?.register === 'function') {
           disposers.push(ctx.locale.register(LOCALE_NS, { zh, en }))
         }
@@ -881,7 +930,7 @@ window.__ModuleLoader__.load({
           order: 37,
           label: () => t('title'),
           locale: LOCALE_NS,
-          inject: () => ({ t: rawT }),
+          inject: () => ({ t: rawT, refreshModelCatalog: () => refreshModelCatalog() }),
         }, SettingsSection)
         if (typeof ctx.slots.inject === 'function') disposers.push(ctx.slots.inject('settings.section', register))
         else disposers.push(register())

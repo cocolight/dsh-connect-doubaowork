@@ -39,11 +39,18 @@ function createLocaleService(locale = 'zh') {
   }
 }
 
-function createSlotContext(localeService) {
+function createSlotContext(localeService, options) {
+  const modelDirectories = options && options.modelDirectories
   const slots = new Map()
   let effectCleanup = null
   const ctx = {
     locale: localeService,
+    inject(deps, fn) {
+      if (Array.isArray(deps) && deps.includes('modelDirectories') && modelDirectories) {
+        fn({ modelDirectories })
+      }
+      return () => {}
+    },
     slots: {
       register(meta, component) { slots.set(meta.name, { meta, component }); return () => {} },
       inject(name, fn) { fn(); return () => {} },
@@ -215,6 +222,13 @@ function tab(tree, label) {
 const sleepTick = () => new Promise((resolve) => setImmediate(resolve))
 async function flush(rounds = 4) { for (let i = 0; i < rounds; i++) await sleepTick() }
 
+function deferred() {
+  let resolve
+  let reject
+  const promise = new Promise((res, rej) => { resolve = res; reject = rej })
+  return { promise, resolve, reject }
+}
+
 function makeWindow() {
   const listeners = new Map()
   class FakeCustomEvent {
@@ -326,7 +340,7 @@ async function withClient(locale, options, run) {
       throw new Error('unexpected require: ' + id)
     })
     const localeService = createLocaleService(locale)
-    const { ctx, getSlot, cleanup } = createSlotContext(localeService)
+    const { ctx, getSlot, cleanup } = createSlotContext(localeService, options)
     plugin.apply(ctx)
     const settingsSlot = getSlot('settings.section')
     const renderSettings = () => renderer.render('settings', settingsSlot.component, settingsSlot.meta.inject())
@@ -517,6 +531,207 @@ test('Models tab persists visibility, image declaration, efforts and default via
     assert.equal(checkboxes[2].props.disabled, true)
     assert.equal(checkboxes[3].props.checked, false)
     assert.equal(checkboxes[3].props.disabled, false)
+  })
+})
+
+test('Models tab saves optimistically per row and rolls back only the failed model', async () => {
+  const replies = []
+  const refreshCalls = []
+  await withClient('zh', {
+    modelDirectories: { refreshCatalog() { refreshCalls.push('refresh'); return Promise.resolve() } },
+    fetch: async ({ suffix, method }) => {
+      if (suffix !== '/model-preferences' || method !== 'POST') return null
+      const gate = deferred()
+      replies.push({ gate })
+      return (await gate.promise) ?? null
+    },
+  }, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    let checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+
+    // The clicked value must update in the same render; only alpha becomes busy.
+    checkboxes[1].props.onChange({ target: { checked: true } })
+    await flush(1)
+    assert.equal(replies.length, 1, 'image declaration request should be pending')
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[1].props.checked, true, 'optimistic value must not snap back while saving')
+    assert.equal(row.props['aria-busy'], 'true')
+    assert.ok(checkboxes.every((node) => node.props.disabled), 'all controls in the saving row are locked')
+    assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, true)
+    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    let betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.ok(betaInputs.every((node) => !node.props.disabled), 'another model row must remain interactive')
+    assert.deepEqual(betaInputs.map((node) => node.props.checked), [true, false, true, true, true, true, true])
+    assert.equal(findButton(tree, '刷新模型目录').props.disabled, true, 'whole-table actions wait for pending rows')
+
+    replies[0].gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟保存失败' }) })
+    await flush()
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[1].props.checked, false, 'failed save rolls back its optimistic value')
+    assert.equal(row.props['aria-busy'], undefined)
+    assert.ok(checkboxes.every((node) => !node.props.disabled), 'failed row unlocks after rollback')
+    assert.ok(textOf(tree).includes('模拟保存失败'))
+    assert.equal(refreshCalls.length, 0, 'a failed save must not refresh the catalog')
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.ok(betaInputs.every((node) => !node.props.disabled))
+    assert.equal(betaInputs[1].props.checked, false, 'failure of alpha must not touch beta')
+    assert.equal(calls.filter((call) => call.suffix === '/model-preferences').length, 1)
+
+    // Hiding alpha is also optimistic; beta remains visible and editable except for its last-visible guard.
+    checkboxes[0].props.onChange({ target: { checked: false } })
+    await flush(1)
+    assert.equal(replies.length, 2)
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[0].props.checked, false)
+    assert.equal(row.props['aria-busy'], 'true')
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    assert.equal(findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.disabled, false)
+    assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.disabled, false)
+
+    replies[1].gate.resolve(null)
+    await flush()
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[0].props.checked, false)
+    assert.equal(row.props['aria-busy'], undefined)
+    assert.ok(checkboxes.every((node) => !node.props.disabled))
+    assert.ok(textOf(tree).includes('已完成'))
+    assert.equal(refreshCalls.length, 1, 'a successful save refreshes the current shared catalog exactly once')
+  })
+})
+
+test('Models tab allows concurrent model saves and merges out-of-order replies by key', async () => {
+  const gates = []
+  const refreshCalls = []
+  await withClient('zh', {
+    modelDirectories: { refreshCatalog() { refreshCalls.push('refresh'); return Promise.resolve() } },
+    fetch: async ({ suffix, method, body }) => {
+      if (suffix !== '/model-preferences' || method !== 'POST') return null
+      const gate = deferred()
+      gates.push({ key: body.key, gate })
+      return (await gate.promise) ?? null
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    let alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
+    findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
+    await flush(1)
+    assert.equal(gates.length, 1)
+
+    tree = renderSettings()
+    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    const betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.ok(betaInputs.every((node) => !node.props.disabled), 'saving alpha must not lock beta controls')
+    const betaSelect = findHost(betaRow, (node) => node.tag === 'select')[0]
+    assert.equal(betaSelect.props.disabled, false)
+    betaSelect.props.onChange({ target: { value: 'low' } })
+    await flush(1)
+    assert.deepEqual(gates.map((entry) => entry.key), ['alpha', 'beta'])
+
+    tree = renderSettings()
+    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true)
+    assert.equal(alphaRow.props['aria-busy'], 'true')
+    assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
+    assert.equal(betaRow.props['aria-busy'], 'true')
+    assert.equal(findHost(tree, (node) => node.tag === 'select')[0].props.disabled, true)
+
+    // Beta finishes first. Its full response still contains alpha's old image value; only beta may be merged.
+    gates.find((entry) => entry.key === 'beta').gate.resolve(null)
+    await flush()
+    tree = renderSettings()
+    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true, 'older reply for beta must not overwrite alpha optimistic state')
+    assert.equal(alphaRow.props['aria-busy'], 'true')
+    assert.equal(betaRow.props['aria-busy'], undefined)
+    assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
+    assert.equal(findHost(tree, (node) => node.tag === 'select')[0].props.disabled, true, 'whole-table actions still wait for alpha')
+    assert.equal(refreshCalls.length, 1)
+
+    gates.find((entry) => entry.key === 'alpha').gate.resolve(null)
+    await flush()
+    tree = renderSettings()
+    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true)
+    assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
+    assert.equal(alphaRow.props['aria-busy'], undefined)
+    assert.equal(betaRow.props['aria-busy'], undefined)
+    assert.equal(findHost(tree, (node) => node.tag === 'select')[0].props.disabled, false)
+    assert.equal(refreshCalls.length, 2)
+  })
+})
+
+test('Models tab directly refreshes the shared catalog after successful changes and tolerates refresh failures', async () => {
+  let refreshCalls = 0
+  let mode = 'ok'
+  await withClient('zh', {
+    modelDirectories: {
+      refreshCatalog() {
+        refreshCalls++
+        if (mode === 'reject') return Promise.reject(new Error('目录刷新失败'))
+        if (mode === 'throw') throw new Error('目录刷新同步异常')
+        return Promise.resolve()
+      },
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
+    await flush()
+    assert.equal(refreshCalls, 1, 'preference save refreshes shared catalog')
+
+    tree = renderSettings()
+    const globalSelect = findHost(tree, (node) => node.tag === 'select')[0]
+    globalSelect.props.onChange({ target: { value: 'high' } })
+    await flush()
+    assert.equal(refreshCalls, 2, 'global default save refreshes shared catalog')
+
+    tree = renderSettings()
+    findButton(tree, '刷新模型目录').props.onClick()
+    await flush()
+    assert.equal(refreshCalls, 3, 'catalog refresh also updates DSH model selectors')
+
+    // A rejected shared refresh is best-effort and must not fail or roll back the saved preference.
+    mode = 'reject'
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
+    await flush()
+    assert.equal(refreshCalls, 4)
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, false)
+    assert.ok(textOf(tree).includes('已完成'))
+
+    // A synchronous throw from an older/incompatible service is also isolated.
+    mode = 'throw'
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } })
+    await flush()
+    assert.equal(refreshCalls, 5)
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, true)
+    assert.ok(textOf(tree).includes('已完成'))
   })
 })
 
