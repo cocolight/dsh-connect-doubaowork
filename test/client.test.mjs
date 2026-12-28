@@ -283,10 +283,11 @@ function makeFixtures() {
       { key: 'beta', name: 'Beta', window: 0, rateText: '', levels: ['low', 'medium', 'high', 'xhigh', 'max'] },
     ],
     effective: {
-      alpha: { key: 'alpha', visible: true, supportsImages: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
-      beta: { key: 'beta', visible: true, supportsImages: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
+      alpha: { key: 'alpha', visible: true, supportsImages: false, deepThink: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' },
+      beta: { key: 'beta', visible: true, supportsImages: false, deepThink: false, efforts: ['low', 'medium', 'high', 'xhigh', 'max'], defaultEffort: 'medium' },
     },
     globalDefaultEffort: 'medium',
+    inheritedDeepThink: false,
   }
   const diagnostics = {
     ok: true, provider: 'doubaowork-v2', version: '0.1.0', registered: true,
@@ -492,19 +493,24 @@ test('settings page exposes five localized tabs and keeps account functions unde
   }
 })
 
-test('Models tab persists visibility, image declaration, efforts and default via /model-preferences', async () => {
-  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+test('Models tab saves visibility, image declaration, per-model deepThink, efforts and default while hidden options stay preserved', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls, fixtures }) => {
     renderSettings()
     await flush()
     let tree = await switchTo('模型')
     let row = deepestWithText(tree, 'div', '模型标识：alpha')
     assert.ok(row, 'alpha model row missing')
     let checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
-    assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, true, true, true])
+    assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, false, true, true, true])
     assert.ok(textOf(row).includes('支持图片'))
     assert.ok(textOf(row).includes('仅声明'))
+    assert.ok(textOf(row).includes('深度思考'))
     const imageLabel = findHost(row, (n) => n.tag === 'label' && textOf(n).includes('支持图片'))[0]
     assert.equal(imageLabel.props.title, '仅能力声明，当前不发送图片')
+    const deepLabel = findHost(row, (n) => n.tag === 'label' && textOf(n).trim() === '深度思考')[0]
+    assert.ok(deepLabel, 'per-model deepThink checkbox missing')
+    assert.equal(deepLabel.props.title, '深度思考按模型独立保存，只影响使用该模型的请求；实际效果取决于上游是否支持。')
+    assert.ok(textOf(tree).includes('深度思考按模型独立保存'))
     assert.ok(textOf(tree).includes('图片不会被上传'))
 
     // Hide alpha; beta remains the only visible model and its visibility checkbox must lock.
@@ -512,37 +518,80 @@ test('Models tab persists visibility, image declaration, efforts and default via
     await flush()
     tree = renderSettings()
     let post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
-    assert.deepEqual(post.body, { key: 'alpha', preference: { visible: false, supportsImages: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
+    assert.deepEqual(post.body, { key: 'alpha', preference: { visible: false, supportsImages: false, deepThink: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
-    assert.equal(checkboxes[0].props.checked, false)
-    const betaRow = deepestWithText(tree, 'div', '模型标识：beta')
-    const betaVisible = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0]
-    assert.equal(betaVisible.props.checked, true)
-    assert.equal(betaVisible.props.disabled, true)
+    assert.deepEqual(checkboxes.map((n) => n.props.checked), [false, false, false, true, true, true], 'hidden model values are preserved')
+    assert.equal(checkboxes[0].props.disabled, false, 'a non-last hidden model can be shown again')
+    assert.ok(checkboxes.slice(1).every((node) => node.props.disabled), 'all other alpha controls are natively disabled')
+    let select = findHost(row, (node) => node.tag === 'select')[0]
+    assert.equal(select.props.disabled, true)
+    assert.equal(select.props.value, 'high')
+    const disabledGroup = findHost(row, (node) => node.props && node.props['aria-disabled'] === 'true')[0]
+    assert.ok(disabledGroup, 'disabled options expose their disabled group state')
+    assert.deepEqual(findHost(disabledGroup, (node) => node.tag === 'input').map((node) => node.props.checked), [false, false, true, true, true])
+    assert.ok(textOf(row).includes('已从对话框隐藏；重新显示后可编辑其他选项。'))
 
-    // Enable image declaration on alpha.
+    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    let betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(betaInputs[0].props.checked, true)
+    assert.equal(betaInputs[0].props.disabled, true, 'the last visible model cannot be hidden')
+    assert.ok(betaInputs.slice(1).every((node) => !node.props.disabled), 'last-visible guard does not disable beta other options')
+    assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.disabled, false)
+    assert.equal(findHost(betaRow, (node) => node.props && node.props['aria-disabled'] === 'true').length, 0)
+
+    // Show alpha again: its preserved options become editable after the save confirms.
+    checkboxes[0].props.onChange({ target: { checked: true } })
+    await flush()
+    tree = renderSettings()
+    post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.equal(post.body.key, 'alpha')
+    assert.equal(post.body.preference.visible, true)
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, false, true, true, true])
+    assert.ok(checkboxes.every((node) => !node.props.disabled))
+    assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, false)
+    assert.equal(textOf(row).includes('已从对话框隐藏'), false)
+
+    // Enable only alpha's image declaration.
     checkboxes[1].props.onChange({ target: { checked: true } })
     await flush()
     tree = renderSettings()
     post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
     assert.equal(post.body.key, 'alpha')
     assert.equal(post.body.preference.supportsImages, true)
-    assert.equal(post.body.preference.visible, false)
+    assert.equal(post.body.preference.visible, true)
+    assert.equal(post.body.preference.deepThink, false)
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[1].props.checked, true)
 
-    // Disable high (current default) from alpha's allowed efforts; default must fall back to low.
-    checkboxes[4].props.onChange({ target: { checked: false } })
+    // Enable deep thinking on alpha only; beta remains off and fixtures only saw alpha writes.
+    checkboxes[2].props.onChange({ target: { checked: true } })
     await flush()
     tree = renderSettings()
     post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
-    assert.deepEqual(post.body.preference, { visible: false, supportsImages: true, efforts: ['low', 'medium'], defaultEffort: 'low' })
+    assert.deepEqual(post.body, { key: 'alpha', preference: { visible: true, supportsImages: true, deepThink: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
+    assert.ok(calls.filter((c) => c.suffix === '/model-preferences').every((c) => c.body.key === 'alpha'))
+    assert.equal(fixtures.models.effective.beta.deepThink, false, 'toggling alpha must not enable beta deepThink')
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
-    assert.deepEqual(checkboxes.slice(2).map((n) => n.props.checked), [true, true, false])
-    const select = findHost(row, (node) => node.tag === 'select')[0]
+    assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, true, true, true, true, true])
+    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(betaInputs[2].props.checked, false)
+
+    // Disable high (current default) from alpha's allowed efforts; default must fall back to low.
+    checkboxes[5].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
+    assert.deepEqual(post.body.preference, { visible: true, supportsImages: true, deepThink: true, efforts: ['low', 'medium'], defaultEffort: 'low' })
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.deepEqual(checkboxes.slice(3).map((n) => n.props.checked), [true, true, false])
+    select = findHost(row, (node) => node.tag === 'select')[0]
     assert.equal(select.props.value, 'low')
     assert.deepEqual(findHost(select, (n) => n.tag === 'option').map((n) => n.props.value), ['low', 'medium'])
 
@@ -551,19 +600,21 @@ test('Models tab persists visibility, image declaration, efforts and default via
     await flush()
     post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
     assert.equal(post.body.preference.defaultEffort, 'medium')
+    assert.equal(post.body.preference.deepThink, true)
     // Uncheck medium: only low remains, so its checkbox must lock.
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
-    checkboxes[3].props.onChange({ target: { checked: false } })
+    checkboxes[4].props.onChange({ target: { checked: false } })
     await flush()
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
-    assert.equal(checkboxes[2].props.checked, true)
-    assert.equal(checkboxes[2].props.disabled, true)
-    assert.equal(checkboxes[3].props.checked, false)
-    assert.equal(checkboxes[3].props.disabled, false)
+    assert.equal(checkboxes[3].props.checked, true)
+    assert.equal(checkboxes[3].props.disabled, true)
+    assert.equal(checkboxes[4].props.checked, false)
+    assert.equal(checkboxes[4].props.disabled, false)
+    assert.equal(checkboxes[2].props.checked, true, 'deepThink remains independent from effort selection')
   })
 })
 
@@ -599,7 +650,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
     let betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.ok(betaInputs.every((node) => !node.props.disabled), 'another model row must remain interactive')
-    assert.deepEqual(betaInputs.map((node) => node.props.checked), [true, false, true, true, true, true, true])
+    assert.deepEqual(betaInputs.map((node) => node.props.checked), [true, false, false, true, true, true, true, true])
     assert.equal(findButton(tree, '刷新模型目录').props.disabled, true, 'whole-table actions wait for pending rows')
 
     replies[0].gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟保存失败' }) })
@@ -627,6 +678,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[0].props.checked, false)
     assert.equal(row.props['aria-busy'], 'true')
+    assert.ok(checkboxes.every((node) => node.props.disabled), 'saving a hide keeps every alpha control locked')
     betaRow = deepestWithText(tree, 'div', '模型标识：beta')
     assert.equal(findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.disabled, false)
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.disabled, false)
@@ -639,9 +691,54 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[0].props.checked, false)
     assert.equal(row.props['aria-busy'], undefined)
-    assert.ok(checkboxes.every((node) => !node.props.disabled))
+    assert.equal(checkboxes[0].props.disabled, false, 'the saved hidden row can still be shown again')
+    assert.ok(checkboxes.slice(1).every((node) => node.props.disabled), 'saved hidden options stay disabled')
+    assert.ok(textOf(row).includes('已从对话框隐藏'))
     assert.ok(textOf(tree).includes('已完成'))
     assert.equal(directory.calls.length, 2, 'a successful save refreshes the current shared catalog exactly once after initial sync')
+
+    // Showing again remains locked until the server confirms, then preserves the saved values.
+    checkboxes[0].props.onChange({ target: { checked: true } })
+    await flush(1)
+    assert.equal(replies.length, 3)
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(checkboxes[0].props.checked, true)
+    assert.equal(row.props['aria-busy'], 'true')
+    assert.ok(checkboxes.every((node) => node.props.disabled), 'options stay disabled while showing is pending')
+    assert.deepEqual(checkboxes.map((node) => node.props.checked), [true, false, false, true, true, true])
+    assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, true)
+    directory.visible.alpha = true
+    replies[2].gate.resolve(null)
+    await flush()
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(row.props['aria-busy'], undefined)
+    assert.ok(checkboxes.every((node) => !node.props.disabled))
+    assert.deepEqual(checkboxes.map((node) => node.props.checked), [true, false, false, true, true, true])
+    assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, false)
+    assert.equal(directory.calls.length, 3)
+
+    // A failed hide rolls back to visible and re-enables every option without losing values.
+    checkboxes[0].props.onChange({ target: { checked: false } })
+    await flush(1)
+    assert.equal(replies.length, 4)
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    assert.equal(row.props['aria-busy'], 'true')
+    replies[3].gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟隐藏失败' }) })
+    await flush()
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
+    assert.equal(row.props['aria-busy'], undefined)
+    assert.ok(checkboxes.every((node) => !node.props.disabled), 'rollback from hidden to visible unlocks all options')
+    assert.deepEqual(checkboxes.map((node) => node.props.checked), [true, false, false, true, true, true])
+    assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, false)
+    assert.ok(textOf(tree).includes('模拟隐藏失败'))
+    assert.equal(directory.calls.length, 3, 'a failed hide must not refresh or discard existing options')
   })
 })
 
@@ -831,18 +928,23 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     await flush()
     let tree = await switchTo('能力')
     let text = textOf(tree)
-    assert.ok(text.includes('深度思考'))
     assert.ok(text.includes('估算用量'))
-    const deepLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('深度思考'))[0]
-    const deepToggle = findHost(deepLabel, (n) => n.tag === 'input')[0]
-    assert.equal(deepToggle.props.checked, false)
-    deepToggle.props.onChange({ target: { checked: true } })
+    assert.equal(findHost(tree, (n) => n.tag === 'label' && textOf(n).trim() === '深度思考').length, 0, 'deepThink is no longer a global capability control')
+    const estimateLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('估算用量'))[0]
+    const estimateToggle = findHost(estimateLabel, (n) => n.tag === 'input')[0]
+    assert.equal(estimateToggle.props.checked, true)
+    estimateToggle.props.onChange({ target: { checked: false } })
     await flush()
     let setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
-    assert.deepEqual(setting.body, { deepThink: true })
+    assert.deepEqual(setting.body, { estimateUsage: false })
     tree = renderSettings()
-    const updatedDeep = findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('深度思考'))[0], (n) => n.tag === 'input')[0]
-    assert.equal(updatedDeep.props.checked, true)
+    const updatedEstimate = findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('估算用量'))[0], (n) => n.tag === 'input')[0]
+    assert.equal(updatedEstimate.props.checked, false)
+    const relayLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('风控时自动切换 CDP 中继'))[0]
+    findHost(relayLabel, (n) => n.tag === 'input')[0].props.onChange({ target: { checked: false } })
+    await flush()
+    setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
+    assert.deepEqual(setting.body, { autoRelayFallback: false })
 
     tree = await switchTo('诊断')
     text = textOf(tree)

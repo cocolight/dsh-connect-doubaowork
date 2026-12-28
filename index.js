@@ -323,7 +323,7 @@ export function apply(ctx, rawConfig = {}) {
   register('/models', async (req, res) => {
     if ((req.method || 'GET') !== 'GET') return json(res, 405, { ok: false, error: 'method not allowed' })
     const state = await store.read()
-    return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium') })
+    return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium', config.deepThink === true) })
   })
 
   register('/model-preferences', async (req, res) => {
@@ -331,7 +331,7 @@ export function apply(ctx, rawConfig = {}) {
     const body = await readBody(req)
     try {
       await store.update((draft) => {
-        const preference = normalizeModelPreference(draft, body?.key, body?.preference, config.defaultEffort || 'medium')
+        const preference = normalizeModelPreference(draft, body?.key, body?.preference, config.defaultEffort || 'medium', config.deepThink === true)
         const settings = draft.settings && typeof draft.settings === 'object' && !Array.isArray(draft.settings) ? draft.settings : {}
         const current = settings.modelPreferences && typeof settings.modelPreferences === 'object' && !Array.isArray(settings.modelPreferences) ? settings.modelPreferences : {}
         draft.settings = { ...settings, modelPreferences: { ...current, [body.key]: preference } }
@@ -339,7 +339,7 @@ export function apply(ctx, rawConfig = {}) {
       })
       emitModelsUpdated()
       const state = await store.read()
-      return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium') })
+      return json(res, 200, { ok: true, provider: PROVIDER, ...modelPreferenceView(state, config.defaultEffort || 'medium', config.deepThink === true) })
     } catch (err) {
       if (err instanceof ModelPreferenceError || err?.name === 'ModelPreferenceError') return json(res, 400, { ok: false, error: err.message })
       throw err

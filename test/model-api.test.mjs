@@ -11,7 +11,7 @@ import { readFileSync } from 'node:fs'
 
 const pkg = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8'))
 
-function makeHarness() {
+function makeHarness(overrides = {}) {
   const routes = new Map()
   const events = []
   const edits = []
@@ -26,7 +26,7 @@ function makeHarness() {
     llm: { registerAdapter() { return () => {} } },
     webServer: { register(route) { routes.set(route.path, route); return () => {} } },
   }
-  const plugin = apply(ctx, { defaultEffort: 'medium' })
+  const plugin = apply(ctx, { defaultEffort: 'medium', ...overrides })
   const call = async (suffix, method = 'GET', body) => {
     let status = 200
     let text = ''
@@ -77,6 +77,8 @@ test('GET /models returns sanitized catalog and effective preferences', async ()
     assert.equal(body.effective.alpha.defaultEffort, 'high')
     assert.equal(body.effective.beta.defaultEffort, 'medium')
     assert.equal(body.effective.beta.supportsImages, false)
+    assert.equal(body.effective.alpha.deepThink, false)
+    assert.equal(body.inheritedDeepThink, false)
     assert.equal(JSON.stringify(body).includes('cookie'), false)
   })
 })
@@ -87,20 +89,53 @@ test('POST /model-preferences persists, updates advertised models, and emits llm
     await seedCatalog(plugin.store)
     const saved = await call('/model-preferences', 'POST', {
       key: 'alpha',
-      preference: { visible: false, supportsImages: true, efforts: ['high', 'low'], defaultEffort: 'low' },
+      preference: { visible: false, supportsImages: true, deepThink: true, efforts: ['high', 'low'], defaultEffort: 'low' },
     })
     assert.equal(saved.status, 200)
     assert.equal(saved.body.ok, true)
-    assert.deepEqual(saved.body.effective.alpha, { key: 'alpha', visible: false, supportsImages: true, efforts: ['low', 'high'], defaultEffort: 'low' })
+    assert.deepEqual(saved.body.effective.alpha, { key: 'alpha', visible: false, supportsImages: true, deepThink: true, efforts: ['low', 'high'], defaultEffort: 'low' })
+    assert.equal(saved.body.effective.beta.deepThink, false, 'saving one model must not enable another')
     assert.deepEqual(events.at(-1), { event: 'llm/models-updated', payload: PROVIDER })
 
     const state = await plugin.store.read()
-    assert.deepEqual(state.settings.modelPreferences.alpha, { visible: false, supportsImages: true, efforts: ['low', 'high'], defaultEffort: 'low' })
+    assert.deepEqual(state.settings.modelPreferences.alpha, { visible: false, supportsImages: true, deepThink: true, efforts: ['low', 'high'], defaultEffort: 'low' })
+    assert.equal(state.settings.modelPreferences.beta, undefined)
     assert.deepEqual((await plugin.adapter.listModels(PROVIDER)).map((m) => m.id), ['beta', 'gamma'])
 
     const hidden = await plugin.adapter.resolveModel(PROVIDER, 'alpha')
     assert.equal(hidden.id, 'alpha')
     assert.deepEqual(hidden.inputModalities, ['text', 'image'])
+  })
+})
+
+test('model preferences inherit config deepThink, persist only the selected row, and preserve it for old clients', async () => {
+  await withTemp(async () => {
+    const { plugin, call } = makeHarness({ deepThink: true })
+    await seedCatalog(plugin.store)
+    let view = await call('/models')
+    assert.equal(view.body.inheritedDeepThink, true)
+    assert.deepEqual(Object.values(view.body.effective).map((row) => row.deepThink), [true, true, true])
+
+    const saved = await call('/model-preferences', 'POST', {
+      key: 'beta',
+      preference: { visible: true, supportsImages: false, deepThink: false, efforts: ['low'], defaultEffort: 'low' },
+    })
+    assert.equal(saved.status, 200)
+    assert.equal(saved.body.effective.beta.deepThink, false)
+    assert.equal(saved.body.effective.alpha.deepThink, true)
+    assert.equal(saved.body.effective.gamma.deepThink, true)
+    assert.deepEqual((await plugin.store.read()).settings.modelPreferences.beta.deepThink, false)
+
+    // An old client omits deepThink while changing efforts: retain both explicit false and inherited true.
+    const legacyBeta = await call('/model-preferences', 'POST', {
+      key: 'beta', preference: { visible: true, supportsImages: false, efforts: ['low', 'medium'], defaultEffort: 'low' },
+    })
+    assert.equal(legacyBeta.body.effective.beta.deepThink, false)
+    const legacyAlpha = await call('/model-preferences', 'POST', {
+      key: 'alpha', preference: { visible: true, supportsImages: false, efforts: ['low'], defaultEffort: 'low' },
+    })
+    assert.equal(legacyAlpha.body.effective.alpha.deepThink, true)
+    assert.equal(legacyAlpha.body.effective.gamma.deepThink, true, 'untouched rows keep inheriting the config default')
   })
 })
 
@@ -125,6 +160,9 @@ test('invalid model preference writes return 400 without mutating state or emitt
     assert.equal(badLevel.status, 400)
     const badDefault = await call('/model-preferences', 'POST', { key: 'alpha', preference: { visible: true, supportsImages: false, efforts: ['low'], defaultEffort: 'high' } })
     assert.equal(badDefault.status, 400)
+    const badDeepThink = await call('/model-preferences', 'POST', { key: 'alpha', preference: { visible: true, supportsImages: false, deepThink: 'yes', efforts: ['low'], defaultEffort: 'low' } })
+    assert.equal(badDeepThink.status, 400)
+    assert.match(badDeepThink.body.error, /deepThink/)
     const unknown = await call('/model-preferences', 'POST', { key: 'nope', preference: { visible: true, supportsImages: false, efforts: ['low'], defaultEffort: 'low' } })
     assert.equal(unknown.status, 400)
     assert.equal(events.length, eventCount)
