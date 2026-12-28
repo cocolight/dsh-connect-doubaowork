@@ -271,7 +271,26 @@ function makeFixtures() {
       quota: { value: { remainingAmount: '88', windows: [{}, {}] } },
       points: { value: { count: 4 } },
     },
-    pool: [{ id: 'abcd1234efgh', source: 'web' }],
+    pool: [
+      {
+        id: 'abcd1234ef567890', source: 'web', disabled: false, cooldown: null, active: true,
+        readings: {
+          quota: { value: { remainingAmount: '88', windows: [{}, {}] }, error: '', at: 1700000000000, errorAt: 0 },
+          points: { value: { count: 4 }, error: '', at: 1700000000000, errorAt: 0 },
+        },
+      },
+      {
+        id: '0123456789abcdef', source: 'desktop', disabled: true, cooldown: null, active: false,
+        readings: {
+          quota: { value: { remainingAmount: '21', windows: [{}] }, error: '', at: 1700000001000, errorAt: 0 },
+          points: { value: { count: 7 }, error: '点数读取暂时失败', at: 1700000001000, errorAt: 1700000002000 },
+        },
+      },
+      {
+        id: 'fedcba9876543210', source: 'web', disabled: false, cooldown: null, active: false,
+        readings: { quota: null, points: { value: null, error: '点数尚未读取', at: 0, errorAt: 1700000003000 } },
+      },
+    ],
     modelCount: 2,
     models: [{ name: 'Alpha' }, { name: 'Beta' }],
   }
@@ -432,11 +451,11 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
 test('settings page exposes five localized tabs and keeps account functions under Account', async () => {
   for (const [localeId, labels, expected] of [
     ['zh', ['账号', '模型', '能力', '诊断', 'SDK'], {
-      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '只读额度与点数',
+      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '额度：套餐剩余 88', current: '当前账号',
       models: '支持图片', diagnostics: '上一轮请求', sdk: 'CLI 命令', imageNotice: '仅向宿主声明模型能力',
     }],
     ['en', ['Account', 'Models', 'Capabilities', 'Diagnostics', 'SDK'], {
-      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Read-only quota and points',
+      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Quota: plan remaining 88', current: 'Current account',
       models: 'Allow image attachments', diagnostics: 'Last request', sdk: 'CLI commands', imageNotice: 'only declares model capability',
     }],
   ]) {
@@ -454,6 +473,7 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.ok(text.includes(expected.browser))
       assert.ok(text.includes(expected.pool))
       assert.ok(text.includes(expected.quota))
+      assert.ok(text.includes(expected.current))
       assert.equal(findHost(tree, (node) => node.tag === 'input' && node.props.type === 'checkbox').length, 0, 'Account must not render the retired capsule toggle')
       assert.equal(text.includes(localeId === 'zh' ? '积分胶囊' : 'points capsule'), false)
       assert.equal(text.includes(expected.diagnostics), false, 'diagnostics content must not render in Account')
@@ -491,6 +511,122 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.equal(text.includes('sessionid'), false)
     })
   }
+})
+
+test('Account pool shows each account own quota and points, refreshes only its target, and keeps stale values on failure', async () => {
+  const idA = 'abcd1234ef567890'
+  const idB = '0123456789abcdef'
+  const idC = 'fedcba9876543210'
+  const gates = []
+  const readingPosts = []
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body, fixtures }) => {
+      if (method === 'POST' && suffix === '/readings/quota' && body.accountId === idB) {
+        readingPosts.push({ suffix, body })
+        const gate = deferred()
+        gates.push(gate)
+        const result = await gate.promise
+        if (!result) return null
+        const parsed = JSON.parse(await result.text())
+        fixtures.status.pool.find((row) => row.id === idB).readings.quota = {
+          value: parsed.value, error: '', at: 1700000010000, errorAt: 0,
+        }
+        return result
+      }
+      if (method === 'POST' && suffix === '/readings/points' && body.accountId === idB) {
+        readingPosts.push({ suffix, body })
+        fixtures.status.pool.find((row) => row.id === idB).readings.points.error = '点数刷新失败：上游限流'
+        return { status: 200, text: async () => JSON.stringify({ ok: false, error: '点数刷新失败：上游限流' }) }
+      }
+      return null
+    },
+  }, async ({ renderSettings, calls, fixtures }) => {
+    const cardOf = (tree, short) => {
+      const nodes = findHost(tree, (node) => node.tag === 'div' && textOf(node).includes(short) && findHost(node, (child) => child.tag === 'button').length >= 4)
+      nodes.sort((a, b) => countNodes(a) - countNodes(b))
+      return nodes[0]
+    }
+    let tree = renderSettings()
+    await flush()
+    tree = renderSettings()
+    let text = textOf(tree)
+    assert.equal(calls.filter((call) => call.suffix.startsWith('/readings/')).length, 0, 'opening Account must use cached readings, not contact upstream accounts')
+
+    let cardA = cardOf(tree, 'abcd1234')
+    let cardB = cardOf(tree, '01234567')
+    let cardC = cardOf(tree, 'fedcba98')
+    assert.ok(cardA && cardB && cardC, 'each account must have its own card')
+    const textA = textOf(cardA)
+    const textB = textOf(cardB)
+    const textC = textOf(cardC)
+    assert.ok(textA.includes('当前账号'))
+    assert.ok(textA.includes('额度：套餐剩余 88 · 额度窗口 2 个'))
+    assert.ok(textA.includes('点数/技能：4'))
+    assert.ok(textA.includes('更新于'))
+    assert.equal(textA.includes('当前账号') && textOf(tree).split('当前账号').length - 1, 1, 'only the active account is marked current')
+    assert.ok(!textB.includes('当前账号'), 'reading values or active state must not leak from A to B')
+    assert.ok(!textB.includes('剩余 88') && !textB.includes('点数/技能：4'))
+    assert.ok(textB.includes('（禁用）'))
+    assert.ok(textB.includes('额度：套餐剩余 21 · 额度窗口 1 个'))
+    assert.ok(textB.includes('点数/技能：7'))
+    assert.ok(textB.includes('⚠ 读取失败：点数读取暂时失败'), 'stale points must stay visible together with their error')
+    assert.ok(textC.includes('未刷新'))
+    assert.ok(textC.includes('点数/技能：未刷新'))
+    assert.ok(textC.includes('⚠ 读取失败：点数尚未读取'))
+    assert.ok(!textC.includes('点数/技能：7'))
+    assert.equal(textOf(tree).includes('只读额度与点数'), false, 'the old aggregate quota/points card must be removed')
+    for (const card of [cardA, cardB, cardC]) {
+      assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新额度').length, 1)
+      assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新点数').length, 1)
+    }
+
+    // Refresh only B quota; while pending the operation is labeled and other rows wait, then only B updates.
+    findButton(cardB, '刷新额度').props.onClick()
+    await flush(1)
+    assert.equal(gates.length, 1)
+    assert.deepEqual(readingPosts.at(-1), { suffix: '/readings/quota', body: { force: true, accountId: idB } })
+    tree = renderSettings()
+    cardB = cardOf(tree, '01234567')
+    const pendingButtons = findHost(cardB, (node) => node.tag === 'button')
+    assert.ok(pendingButtons.some((node) => textOf(node) === '刷新中…'))
+    assert.ok(pendingButtons.every((node) => node.props.disabled), 'the targeted row shows pending and cannot be double-submitted')
+    cardA = cardOf(tree, 'abcd1234')
+    assert.ok(findHost(cardA, (node) => node.tag === 'button').every((node) => node.props.disabled), 'other account operations wait for the in-flight refresh')
+    gates[0].resolve({ status: 200, text: async () => JSON.stringify({ ok: true, kind: 'quota', accountId: idB, value: { remainingAmount: '19', windows: [{}, {}] } }) })
+    await flush()
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.ok(textOf(cardB).includes('额度：套餐剩余 19 · 额度窗口 2 个'))
+    assert.ok(textOf(cardB).includes('点数/技能：7'))
+    assert.ok(textOf(cardA).includes('额度：套餐剩余 88 · 额度窗口 2 个'), 'refreshing B must leave A cached reading untouched')
+    assert.ok(textOf(tree).includes('已完成'))
+    assert.equal(calls.filter((call) => call.suffix === '/status' && call.method === 'GET').length >= 2, true)
+
+    // A failed points refresh keeps B's last successful value and shows the scoped error; A is untouched.
+    findButton(cardB, '刷新点数').props.onClick()
+    await flush()
+    assert.deepEqual(readingPosts.at(-1), { suffix: '/readings/points', body: { force: true, accountId: idB } })
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.ok(textOf(cardB).includes('点数/技能：7'))
+    assert.ok(textOf(cardB).includes('⚠ 读取失败：点数刷新失败：上游限流'))
+    assert.ok(textOf(cardA).includes('点数/技能：4'))
+    assert.equal(textOf(cardA).includes('上游限流'), false)
+    assert.equal(textOf(tree).includes('点数刷新失败：上游限流'), true, 'the failed operation is also reported')
+    assert.equal(fixtures.status.pool.find((row) => row.id === idB).readings.points.value.count, 7)
+
+    // Switch/remove actions carry the full opaque account id rather than a display prefix.
+    findButton(cardB, '设为当前').props.onClick()
+    await flush()
+    assert.deepEqual(calls.filter((call) => call.suffix === '/account/active').at(-1).body, { id: idB })
+    tree = renderSettings()
+    cardC = cardOf(tree, 'fedcba98')
+    findButton(cardC, '移除').props.onClick()
+    await flush()
+    assert.deepEqual(calls.filter((call) => call.suffix === '/accounts' && call.method === 'DELETE').at(-1).body, { id: idC })
+  })
 })
 
 test('Models tab saves visibility, image declaration, per-model deepThink, efforts and default while hidden options stay preserved', async () => {

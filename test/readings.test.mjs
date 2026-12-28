@@ -45,6 +45,62 @@ test('readQuota / readPoints cache with TTL and reflect snapshot', async () => {
   assert.equal(readingSnapshot(id).quota.value, null)
 })
 
+test('readings remain isolated by account and kind, and invalidating one account keeps the other', async () => {
+  const stamp = Date.now()
+  const idA = 'acct-iso-a-' + stamp
+  const idB = 'acct-iso-b-' + stamp
+  const calls = { a: 0, b: 0 }
+  const respond = (remaining, points) => new Response(JSON.stringify({ data: {
+    quota_remaining_amount: remaining, quota_total_amount: 100,
+    points: Array.from({ length: points }, (_, i) => ({ id: 'p' + i })),
+  } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const fetchA = async () => { calls.a += 1; return respond(10, 1) }
+  const fetchB = async () => { calls.b += 1; return respond(20, 2) }
+
+  const [quotaA, quotaB] = await Promise.all([
+    readQuota({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA }),
+    readQuota({ ...account, cookies: { uid_tt: '100000000102' } }, idB, { fetchImpl: fetchB }),
+  ])
+  assert.equal(quotaA.remainingAmount, 10)
+  assert.equal(quotaB.remainingAmount, 20)
+  const [pointsA, pointsB] = await Promise.all([
+    readPoints({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA }),
+    readPoints({ ...account, cookies: { uid_tt: '100000000102' } }, idB, { fetchImpl: fetchB }),
+  ])
+  assert.equal(pointsA.count, 1)
+  assert.equal(pointsB.count, 2)
+  assert.deepEqual(calls, { a: 2, b: 2 }, 'each account and kind performs its own read')
+
+  await readQuota({ ...account, cookies: { uid_tt: '100000000101' } }, idA, { fetchImpl: fetchA })
+  assert.equal(calls.a, 2, 'a fresh quota read reuses only its own cached slot')
+  assert.equal(readingSnapshot(idA).points.value.count, 1)
+  assert.equal(readingSnapshot(idB).points.value.count, 2)
+
+  invalidateReadings(idA)
+  assert.equal(readingSnapshot(idA).quota.value, null)
+  assert.equal(readingSnapshot(idA).points.value, null)
+  assert.equal(readingSnapshot(idB).quota.value.remainingAmount, 20, 'other account cache must survive')
+  assert.equal(readingSnapshot(idB).points.value.count, 2)
+  invalidateReadings(idB)
+})
+
+test('an in-flight reading invalidated while loading cannot repopulate the cleared account cache', async () => {
+  const id = 'acct-invalidate-race-' + Date.now()
+  let release
+  const fetchImpl = () => new Promise((resolve) => { release = resolve })
+  const pending = readQuota(account, id, { fetchImpl })
+  assert.equal(typeof release, 'function', 'fetch must be waiting before invalidation')
+  invalidateReadings(id)
+  release(new Response(JSON.stringify({ data: { quota_remaining_amount: 55, quota_total_amount: 100 } }), { status: 200, headers: { 'content-type': 'application/json' } }))
+  const result = await pending
+  assert.equal(result.remainingAmount, 55, 'the original caller still receives its response')
+  const snap = readingSnapshot(id)
+  assert.equal(snap.quota.value, null, 'stale in-flight result must not be written back')
+  assert.equal(snap.quota.at, 0)
+  assert.equal(snap.quota.error, '')
+  invalidateReadings(id)
+})
+
 test('readMenu parses model catalog from page html', async () => {
   const id = 'acct-menu-' + Date.now()
   const menu = { menuConfV2: { mode_list: { item_list: [{ mode_id: '3', model_list: { item_list: [{ model_item_key: 'm-fast', name: 'Fast' }] } }] } } }

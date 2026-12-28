@@ -88,6 +88,7 @@ export function apply(ctx, rawConfig = {}) {
     if (Array.isArray(state.accounts) && state.accounts.length) return state.accounts[0]
     return null
   }
+  const accountsOf = (state) => state.accounts ?? (state.account ? [state.account] : [])
 
   const register = (path, handler) => {
     if (!ctx?.webServer?.register) return
@@ -157,6 +158,7 @@ export function apply(ctx, rawConfig = {}) {
         if (draft.account && accountIdOf(draft.account) === id) draft.account = draft.accounts[0] ?? null
         return draft
       })
+      invalidateReadings(id)
       return json(res, 200, { ok: true, removed: id })
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
@@ -231,10 +233,28 @@ export function apply(ctx, rawConfig = {}) {
   })
 
   // --- Read-only quota / points / menu refresh ---
-  const doRead = async (kind, force) => {
+  const normalizeReadAccountId = (value) => {
+    if (value === undefined || value === null) return undefined
+    if (typeof value !== 'string' || !/^[0-9a-f]{16}$/.test(value)) {
+      throw Object.assign(new Error('accountId 格式无效。'), { status: 400 })
+    }
+    return value
+  }
+
+  const doRead = async (kind, force, requestedAccountId) => {
+    const target = normalizeReadAccountId(requestedAccountId)
+    if (target !== undefined && kind === 'menu') {
+      throw Object.assign(new Error('模型目录刷新仅支持当前账号，不接受 accountId。'), { status: 400 })
+    }
     const state = await store.read()
-    const acc = activeAccountOf(state)
-    if (!acc) throw new Error('尚未配置账号')
+    let acc
+    if (target !== undefined) {
+      acc = accountsOf(state).find((account) => accountIdOf(account) === target)
+      if (!acc) throw Object.assign(new Error('账号不存在或已被移除。'), { status: 404 })
+    } else {
+      acc = activeAccountOf(state)
+      if (!acc) throw new Error('尚未配置账号')
+    }
     const id = accountIdOf(acc)
     const opts = { localSalt: state.localSalt, force, fetchImpl: adapter.fetchImpl, baseUrl: adapter.baseUrl }
     if (kind === 'quota') return { kind, accountId: id, value: await readQuota(acc, id, opts) }
@@ -253,12 +273,24 @@ export function apply(ctx, rawConfig = {}) {
       const method = req.method || 'GET'
       if (method === 'GET') {
         const state = await store.read()
-        const acc = activeAccountOf(state)
-        const id = acc ? accountIdOf(acc) : 'default'
+        let target
+        try {
+          let requested
+          if (req.url) {
+            try { requested = new URL(req.url, 'http://localhost').searchParams.get('accountId') ?? undefined } catch { requested = undefined }
+          }
+          target = normalizeReadAccountId(requested)
+        } catch (err) {
+          return json(res, err?.status || 400, { ok: false, error: err?.message ?? String(err) })
+        }
+        if (target !== undefined && kind === 'menu') return json(res, 400, { ok: false, error: '模型目录刷新仅支持当前账号，不接受 accountId。' })
+        const acc = target !== undefined ? accountsOf(state).find((account) => accountIdOf(account) === target) : activeAccountOf(state)
+        if (target !== undefined && !acc) return json(res, 404, { ok: false, error: '账号不存在或已被移除。' })
+        const id = target ?? (acc ? accountIdOf(acc) : 'default')
         let snap = readingSnapshot(id)[kind] || null
         if (acc) {
           try {
-            const result = await doRead(kind, false)
+            const result = await doRead(kind, false, target)
             snap = { value: result.value, error: '', at: Date.now(), errorAt: 0 }
           } catch (err) {
             snap = { value: snap?.value ?? null, error: err?.message ?? String(err), at: snap?.at ?? 0, errorAt: Date.now() }
@@ -269,10 +301,10 @@ export function apply(ctx, rawConfig = {}) {
       if (method === 'POST') {
         const body = await readBody(req)
         try {
-          const result = await doRead(kind, Boolean(body?.force))
+          const result = await doRead(kind, Boolean(body?.force), body?.accountId)
           return json(res, 200, { ok: true, ...result })
         } catch (err) {
-          return json(res, 200, { ok: false, error: err?.message ?? String(err) })
+          return json(res, err?.status || 200, { ok: false, error: err?.message ?? String(err) })
         }
       }
       return json(res, 405, { ok: false, error: 'method not allowed' })
@@ -398,10 +430,18 @@ export function apply(ctx, rawConfig = {}) {
     const list = state.accounts ?? (state.account ? [state.account] : [])
     const circMap = {}
     for (const a of list) { const id = accountIdOf(a); circMap[id] = await circuit.status(id) }
+    const pool = poolSnapshot(state, circMap).map((entry) => {
+      const snap = readingSnapshot(entry.id)
+      return {
+        ...entry,
+        active: entry.id === accId,
+        readings: { quota: snap.quota ?? null, points: snap.points ?? null },
+      }
+    })
     return json(res, 200, {
       ok: true, provider: PROVIDER, registered: Boolean(ctx?.llm?.registerAdapter),
       hasAccount: Boolean(acc), identity: acc ? validateIdentity(acc) : { ok: false, reason: '未配置账号' },
-      channel: channel.snapshot(), circuit: await circuit.status(accId), pool: poolSnapshot(state, circMap),
+      channel: channel.snapshot(), circuit: await circuit.status(accId), pool,
       relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, config,
       readings: readingSnapshot(accId),
       modelCount: Array.isArray(state.models) ? state.models.length : 0,
