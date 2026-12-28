@@ -539,6 +539,8 @@ test('settings page exposes five localized tabs and keeps account functions unde
       let text = textOf(tree)
       assert.ok(text.includes(expected.login), localeId + ': ' + text.slice(0, 300))
       assert.ok(text.includes(expected.browser))
+      assert.ok(text.includes(localeId === 'zh' ? '会先退出专用 Edge/Chrome 窗口里已有的豆包登录态' : 'log the dedicated Edge/Chrome window out'))
+      assert.ok(text.includes(localeId === 'zh' ? '仅登录但没有可用额度的账号会报错且不保存' : 'a signed-in account with no usable entitlement is rejected'))
       assert.ok(text.includes(expected.pool))
       assert.ok(text.includes(expected.quota))
       assert.ok(text.includes('6,705'))
@@ -583,6 +585,38 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.equal(text.includes('sessionid'), false)
     })
   }
+})
+
+test('local desktop import reports multi-account, partial, empty, and legacy summaries', async () => {
+  const cases = [
+    { body: { ok: true, mode: 'desktop', scanned: 3, saved: 3, skipped: 0, failed: 0 }, expected: '已从本机豆包工作导入 3 个账号' },
+    { body: { ok: true, mode: 'desktop', scanned: 4, saved: 1, skipped: 2, failed: 1 }, expected: '已从本机豆包工作导入 1 个账号；跳过 2 个，失败 1 个' },
+    { body: { ok: true, mode: 'desktop', scanned: 4, saved: 0, skipped: 3, failed: 1 }, expected: '未找到可导入的有效账号（跳过 3 个，失败 1 个）' },
+    { body: { ok: true, mode: 'legacy', accountId: 'abcdef1234567890' }, expected: '已导入账号 abcdef12…' },
+  ]
+  let index = 0
+  await withClient('zh', {
+    fetch: async ({ suffix, method }) => {
+      if (suffix === '/auth/import-existing' && method === 'POST') {
+        const body = cases[index].body
+        index += 1
+        return { status: 200, text: async () => JSON.stringify(body) }
+      }
+      return null
+    },
+  }, async ({ renderSettings }) => {
+    let tree = renderSettings()
+    await flush()
+    for (const { expected } of cases) {
+      tree = renderSettings()
+      const button = findButton(tree, '从本机已有登录态导入')
+      assert.ok(button, 'local import button missing')
+      button.props.onClick()
+      await flush(6)
+      tree = renderSettings()
+      assert.ok(textOf(tree).includes(expected), 'missing feedback: ' + expected + '\n' + textOf(tree).slice(0, 600))
+    }
+  })
 })
 
 test('settings title is enlarged and operation feedback uses the reserved slot above tabs', async () => {

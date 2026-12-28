@@ -32,21 +32,24 @@ window.__ModuleLoader__.load({
       tabDiagnostics: '诊断',
       tabSdk: 'SDK',
       loginTitle: '账号登录与身份认证',
-      loginHint: '点击「唤醒浏览器扫码登录」在打开的 Edge/Chrome 窗口中完成豆包登录，或从本机已有登录态导入；插件会自动采集同源身份并保存。',
+      loginHint: '点击「唤醒浏览器扫码登录」会先退出专用 Edge/Chrome 窗口里已有的豆包登录态，再要求重新扫码（手机 Firefox 可扫码，但不能作为专用登录窗口），或从本机已有登录态导入。只有账号已登录且上游返回可用订阅或额度窗口时才会保存；仅登录但没有可用额度的账号会报错且不保存。看到成功提示前请保持窗口打开。',
       browserLogin: '唤醒浏览器扫码登录',
       browserLoginWaiting: '等待浏览器登录…',
       cancelWaiting: '取消等待',
       importExisting: '从本机已有登录态导入',
       importing: '导入中…',
-      startingBrowserLogin: '正在打开浏览器窗口，请在浏览器中扫码登录豆包…',
-      importingExisting: '正在导入本机已有登录态…',
+      startingBrowserLogin: '正在清理专用 Edge/Chrome 窗口的旧登录态并打开扫码页面，请重新扫码登录豆包；看到成功提示前请不要关闭窗口…',
+      importingExisting: '正在扫描本机豆包工作账号并验证登录态与额度…',
       importedAccount: '已导入账号 {id}…',
+      importedLocalAccounts: '已从本机豆包工作导入 {saved} 个账号',
+      importedLocalPartial: '已从本机豆包工作导入 {saved} 个账号；跳过 {skipped} 个，失败 {failed} 个',
+      importedLocalNone: '未找到可导入的有效账号（跳过 {skipped} 个，失败 {failed} 个）',
       importFailed: '导入失败',
       startFailed: '启动失败',
       cancelled: '已取消等待',
-      loginOk: '浏览器登录并采集身份成功',
+      loginOk: '浏览器登录验证通过并已保存账号',
       jobWaiting: '等待浏览器扫码登录…',
-      jobCapturing: '正在采集同源身份…',
+      jobCapturing: '正在采集并校验登录态与可用额度，请保持浏览器窗口打开…',
       jobDone: '登录成功',
       loginFailed: '登录失败',
       switchFailed: '切换失败',
@@ -268,21 +271,24 @@ window.__ModuleLoader__.load({
       tabDiagnostics: 'Diagnostics',
       tabSdk: 'SDK',
       loginTitle: 'Account sign-in and identity',
-      loginHint: 'Click "Open browser QR login" and sign in to Doubao in the Edge/Chrome window, or import an existing local login. The plugin captures and saves the same-origin identity automatically.',
+      loginHint: 'Click "Open browser QR login" to log the dedicated Edge/Chrome window out of any existing Doubao session and sign in again by scanning the QR code (Firefox can scan the QR code on your phone, but cannot serve as the dedicated sign-in window), or import an existing local login. An account is saved only when it is authenticated and the upstream returns a usable subscription or quota window; a signed-in account with no usable entitlement is rejected and not saved. Keep the window open until success is reported.',
       browserLogin: 'Open browser QR login',
       browserLoginWaiting: 'Waiting for browser sign-in…',
       cancelWaiting: 'Cancel wait',
       importExisting: 'Import existing local login',
       importing: 'Importing…',
-      startingBrowserLogin: 'Opening the browser window. Scan the QR code in the browser to sign in to Doubao…',
-      importingExisting: 'Importing existing local login…',
+      startingBrowserLogin: 'Clearing any existing sign-in in the dedicated Edge/Chrome window and opening the QR sign-in page. Scan the QR code to sign in to Doubao again, and keep the window open until success is reported…',
+      importingExisting: 'Scanning local Doubao Work accounts and verifying login and quota…',
       importedAccount: 'Imported account {id}…',
+      importedLocalAccounts: 'Imported {saved} accounts from Doubao Work',
+      importedLocalPartial: 'Imported {saved} accounts from Doubao Work; {skipped} skipped and {failed} failed',
+      importedLocalNone: 'No usable accounts found to import ({skipped} skipped, {failed} failed)',
       importFailed: 'Import failed',
       startFailed: 'Failed to start',
       cancelled: 'Wait cancelled',
-      loginOk: 'Browser sign-in and identity capture succeeded',
+      loginOk: 'Browser sign-in verified and the account was saved',
       jobWaiting: 'Waiting for browser QR sign-in…',
-      jobCapturing: 'Capturing same-origin identity…',
+      jobCapturing: 'Capturing and verifying the login session and usable quota. Keep the browser window open…',
       jobDone: 'Sign-in succeeded',
       loginFailed: 'Sign-in failed',
       switchFailed: 'Switch failed',
@@ -941,7 +947,15 @@ window.__ModuleLoader__.load({
         request('/auth/import-existing', t, 'POST', {}).then((res) => {
           endBusy('import')
           if (!res || res.ok === false) say(false, String((res && res.error) || t('importFailed')))
-          else { say(true, t('importedAccount', { id: String(res.accountId || '').slice(0, 8) })); refreshStatus() }
+          else if (res.mode === 'desktop') {
+            const saved = Number(res.saved || 0)
+            const skipped = Number(res.skipped || 0)
+            const failed = Number(res.failed || 0)
+            if (saved > 0 && (skipped > 0 || failed > 0)) say(true, t('importedLocalPartial', { saved, skipped, failed }))
+            else if (saved > 0) say(true, t('importedLocalAccounts', { saved }))
+            else say(false, t('importedLocalNone', { skipped, failed }))
+            if (saved > 0) refreshStatus()
+          } else { say(true, t('importedAccount', { id: String(res.accountId || '').slice(0, 8) })); refreshStatus() }
         })
       }
 

@@ -11,7 +11,8 @@ import { Config, EDITABLE_CONFIG_KEYS, readConfig as parseConfig } from './lib/c
 import { createHostCredentialBackend } from './lib/credentials.mjs'
 import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
-import { captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
+import { awaitFreshBrowserLogin, captureFromBrowser, completeBrowserLogin, saveCapturedAccount, startLoginBrowser } from './lib/capture.mjs'
+import { importLocalAccounts } from './lib/desktop-import.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
 import { clearAllCooldowns, clearCooldown, poolSnapshot } from './lib/pool.mjs'
 import { createAuthLifecycle } from './lib/auth-renewal.mjs'
@@ -242,16 +243,20 @@ export function apply(ctx, rawConfig = {}) {
     }
     ;(async () => {
       try {
-        const login = await waitForBrowserLogin({ port: config.cdpPort, waitMs: 180_000, shouldStop: () => job.cancelled })
+        // A deliberate QR login always starts logged out; reset failure never
+        // falls through to waiting for or capturing an older account.
+        const login = await awaitFreshBrowserLogin({ port: config.cdpPort, waitMs: 180_000, shouldStop: () => job.cancelled })
         if (job.cancelled) { job.status = 'idle'; return }
         if (!login.loggedIn) { job.status = 'error'; job.error = '等待浏览器登录超时（180 秒），请重试并在浏览器窗口中完成扫码。'; return }
-        job.status = 'capturing'
-        const account = await captureFromBrowser({ port: config.cdpPort })
-        const saved = await saveCapturedAccount(account, { store })
-        rememberSaved(saved.accountId, account)
-        job.accountId = saved.accountId
-        job.status = 'done'
+        const state = await store.read()
+        // Keep the browser open and re-read its cookie jar until the upstream
+        // accepts the session. completeBrowserLogin is the only save point.
+        await completeBrowserLogin({
+          job, store, port: config.cdpPort, localSalt: state.localSalt ?? '',
+          onSaved: rememberSaved,
+        })
       } catch (err) {
+        if (job.cancelled) { job.status = 'idle'; return }
         job.status = 'error'
         job.error = err?.message ?? String(err)
       }
@@ -274,9 +279,8 @@ export function apply(ctx, rawConfig = {}) {
   register('/auth/import-existing', async (req, res) => {
     if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
     try {
-      const saved = await importExistingAccount({ store })
-      rememberSaved(saved.accountId)
-      return json(res, 200, { ok: true, ...saved })
+      const result = await importLocalAccounts({ store, onSaved: rememberSaved })
+      return json(res, 200, result)
     } catch (err) {
       return json(res, 400, { ok: false, error: err?.message ?? String(err) })
     }
