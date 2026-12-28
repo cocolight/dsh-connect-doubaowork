@@ -21,6 +21,8 @@ function loadClientModule() {
     fetch: globalThis.fetch,
     setInterval: globalThis.setInterval,
     clearInterval: globalThis.clearInterval,
+    setTimeout: globalThis.setTimeout,
+    clearTimeout: globalThis.clearTimeout,
   }
   vm.runInNewContext(code, sandbox, { filename: 'client.js' })
   assert.ok(loaded, 'module loader was not invoked')
@@ -45,12 +47,7 @@ function createSlotContext(localeService, options) {
   let effectCleanup = null
   const ctx = {
     locale: localeService,
-    inject(deps, fn) {
-      if (Array.isArray(deps) && deps.includes('modelDirectories') && modelDirectories) {
-        fn({ modelDirectories })
-      }
-      return () => {}
-    },
+    modelDirectories,
     slots: {
       register(meta, component) { slots.set(meta.name, { meta, component }); return () => {} },
       inject(name, fn) { fn(); return () => {} },
@@ -229,6 +226,27 @@ function deferred() {
   return { promise, resolve, reject }
 }
 
+function makeModelDirectories(initialVisible) {
+  const visible = { ...initialVisible }
+  const calls = []
+  let snapshot = { status: 'idle', error: null, value: null }
+  const publish = () => {
+    snapshot = {
+      status: 'ready',
+      error: null,
+      value: { groups: [{ id: 'doubaowork-v2', name: '豆包工作', models: Object.entries(visible)
+        .filter(([, shown]) => shown).map(([id]) => ({ id, name: id })) }] },
+    }
+  }
+  return {
+    visible, calls,
+    directories: {
+      refreshCatalog() { calls.push('refresh'); publish(); return Promise.resolve() },
+      catalogState: { getSnapshot: () => snapshot },
+    },
+  }
+}
+
 function makeWindow() {
   const listeners = new Map()
   class FakeCustomEvent {
@@ -296,6 +314,21 @@ async function withClient(locale, options, run) {
   const calls = []
   const fakeWindow = makeWindow()
   const respond = (data, status = 200) => ({ status, text: async () => JSON.stringify(data) })
+  let catalogSnapshot = { status: 'idle', error: null, value: null }
+  const defaultModelDirectories = {
+    async refreshCatalog() {
+      catalogSnapshot = {
+        status: 'ready',
+        error: null,
+        value: { groups: [{ id: 'doubaowork-v2', name: '豆包工作', models: fixtures.models.catalog
+          .filter((model) => !fixtures.models.effective[model.key] || fixtures.models.effective[model.key].visible !== false)
+          .map((model) => ({ id: model.key, name: model.name })) }] },
+      }
+    },
+    catalogState: { getSnapshot: () => catalogSnapshot },
+  }
+  const hasCustomDirectories = options && Object.prototype.hasOwnProperty.call(options, 'modelDirectories')
+  const effectiveOptions = { ...(options || {}), modelDirectories: hasCustomDirectories ? options.modelDirectories : defaultModelDirectories }
   const fetchImpl = async (url, opts = {}) => {
     const method = opts.method || 'GET'
     const body = opts.body ? JSON.parse(opts.body) : undefined
@@ -340,7 +373,7 @@ async function withClient(locale, options, run) {
       throw new Error('unexpected require: ' + id)
     })
     const localeService = createLocaleService(locale)
-    const { ctx, getSlot, cleanup } = createSlotContext(localeService, options)
+    const { ctx, getSlot, cleanup } = createSlotContext(localeService, effectiveOptions)
     plugin.apply(ctx)
     const settingsSlot = getSlot('settings.section')
     const renderSettings = () => renderer.render('settings', settingsSlot.component, settingsSlot.meta.inject())
@@ -373,7 +406,7 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
     throw new Error('unexpected require: ' + id)
   })
   assert.equal(plugin.name, 'dsh-connect-doubaowork-client')
-  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale'])
+  assert.deepEqual(Array.from(plugin.inject), ['slots', 'locale', 'modelDirectories'])
 
   const { ctx, getSlot, cleanup } = createSlotContext(locale)
   plugin.apply(ctx)
@@ -536,9 +569,9 @@ test('Models tab persists visibility, image declaration, efforts and default via
 
 test('Models tab saves optimistically per row and rolls back only the failed model', async () => {
   const replies = []
-  const refreshCalls = []
+  const directory = makeModelDirectories({ alpha: true, beta: true })
   await withClient('zh', {
-    modelDirectories: { refreshCatalog() { refreshCalls.push('refresh'); return Promise.resolve() } },
+    modelDirectories: directory.directories,
     fetch: async ({ suffix, method }) => {
       if (suffix !== '/model-preferences' || method !== 'POST') return null
       const gate = deferred()
@@ -578,7 +611,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     assert.equal(row.props['aria-busy'], undefined)
     assert.ok(checkboxes.every((node) => !node.props.disabled), 'failed row unlocks after rollback')
     assert.ok(textOf(tree).includes('模拟保存失败'))
-    assert.equal(refreshCalls.length, 0, 'a failed save must not refresh the catalog')
+    assert.equal(directory.calls.length, 1, 'a failed save must not add a catalog refresh beyond the initial sync')
     betaRow = deepestWithText(tree, 'div', '模型标识：beta')
     betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.ok(betaInputs.every((node) => !node.props.disabled))
@@ -598,6 +631,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     assert.equal(findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.disabled, false)
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.disabled, false)
 
+    directory.visible.alpha = false
     replies[1].gate.resolve(null)
     await flush()
     tree = renderSettings()
@@ -607,15 +641,15 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     assert.equal(row.props['aria-busy'], undefined)
     assert.ok(checkboxes.every((node) => !node.props.disabled))
     assert.ok(textOf(tree).includes('已完成'))
-    assert.equal(refreshCalls.length, 1, 'a successful save refreshes the current shared catalog exactly once')
+    assert.equal(directory.calls.length, 2, 'a successful save refreshes the current shared catalog exactly once after initial sync')
   })
 })
 
 test('Models tab allows concurrent model saves and merges out-of-order replies by key', async () => {
   const gates = []
-  const refreshCalls = []
+  const directory = makeModelDirectories({ alpha: true, beta: true })
   await withClient('zh', {
-    modelDirectories: { refreshCatalog() { refreshCalls.push('refresh'); return Promise.resolve() } },
+    modelDirectories: directory.directories,
     fetch: async ({ suffix, method, body }) => {
       if (suffix !== '/model-preferences' || method !== 'POST') return null
       const gate = deferred()
@@ -661,7 +695,7 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     assert.equal(betaRow.props['aria-busy'], undefined)
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
     assert.equal(findHost(tree, (node) => node.tag === 'select')[0].props.disabled, true, 'whole-table actions still wait for alpha')
-    assert.equal(refreshCalls.length, 1)
+    assert.equal(directory.calls.length, 2, 'initial sync plus the beta save refresh')
 
     gates.find((entry) => entry.key === 'alpha').gate.resolve(null)
     await flush()
@@ -673,65 +707,100 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     assert.equal(alphaRow.props['aria-busy'], undefined)
     assert.equal(betaRow.props['aria-busy'], undefined)
     assert.equal(findHost(tree, (node) => node.tag === 'select')[0].props.disabled, false)
-    assert.equal(refreshCalls.length, 2)
+    assert.equal(directory.calls.length, 3, 'initial sync plus one refresh for each concurrent save')
   })
 })
 
-test('Models tab directly refreshes the shared catalog after successful changes and tolerates refresh failures', async () => {
+test('Models tab verifies the shared catalog, retries a stale read, and warns after bounded refresh failures', async () => {
+  const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
   let refreshCalls = 0
   let mode = 'ok'
-  await withClient('zh', {
-    modelDirectories: {
-      refreshCatalog() {
-        refreshCalls++
-        if (mode === 'reject') return Promise.reject(new Error('目录刷新失败'))
-        if (mode === 'throw') throw new Error('目录刷新同步异常')
-        return Promise.resolve()
-      },
+  let staleSkipped = false
+  const visible = { alpha: true, beta: true }
+  let snapshot = { status: 'idle', error: null, value: null }
+  const publish = () => {
+    snapshot = {
+      status: 'ready', error: null,
+      value: { groups: [{ id: 'doubaowork-v2', name: '豆包工作', models: Object.entries(visible)
+        .filter(([, shown]) => shown).map(([id]) => ({ id, name: id })) }] },
+    }
+  }
+  const modelDirectories = {
+    refreshCatalog() {
+      refreshCalls++
+      if (mode === 'reject') return Promise.reject(new Error('目录刷新失败'))
+      if (mode === 'throw') throw new Error('目录刷新同步异常')
+      if (mode === 'staleOnce' && !staleSkipped) { staleSkipped = true; return Promise.resolve() }
+      publish()
+      return Promise.resolve()
     },
-  }, async ({ renderSettings, switchTo }) => {
+    catalogState: { getSnapshot: () => snapshot },
+  }
+  await withClient('zh', { modelDirectories }, async ({ renderSettings, switchTo }) => {
     renderSettings()
     await flush()
     let tree = await switchTo('模型')
+    await flush()
+    assert.equal(refreshCalls, 1, 'opening Models tab synchronizes the existing shared catalog')
+
     let row = deepestWithText(tree, 'div', '模型标识：alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
     await flush()
-    assert.equal(refreshCalls, 1, 'preference save refreshes shared catalog')
+    assert.equal(refreshCalls, 2, 'preference save verifies the refreshed shared catalog')
 
     tree = renderSettings()
     const globalSelect = findHost(tree, (node) => node.tag === 'select')[0]
     globalSelect.props.onChange({ target: { value: 'high' } })
     await flush()
-    assert.equal(refreshCalls, 2, 'global default save refreshes shared catalog')
+    assert.equal(refreshCalls, 3, 'global default save verifies the refreshed shared catalog')
 
     tree = renderSettings()
     findButton(tree, '刷新模型目录').props.onClick()
     await flush()
-    assert.equal(refreshCalls, 3, 'catalog refresh also updates DSH model selectors')
+    assert.equal(refreshCalls, 4, 'catalog refresh also updates and verifies DSH model selectors')
 
-    // A rejected shared refresh is best-effort and must not fail or roll back the saved preference.
-    mode = 'reject'
+    // The first refresh resolves successfully but still exposes a model that was just hidden.
+    mode = 'staleOnce'
+    visible.alpha = false
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
+    await wait(120)
     await flush()
-    assert.equal(refreshCalls, 4)
+    assert.equal(refreshCalls, 6, 'a stale catalog read must trigger exactly one corrective retry')
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, false)
     assert.ok(textOf(tree).includes('已完成'))
+    assert.equal(textOf(tree).includes('对话模型列表尚未同步'), false)
 
-    // A synchronous throw from an older/incompatible service is also isolated.
-    mode = 'throw'
+    // Persistent rejection is isolated, retried three times, and never rolls back the saved preference.
+    mode = 'reject'
+    visible.alpha = true
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } })
+    await wait(260)
     await flush()
-    assert.equal(refreshCalls, 5)
+    assert.equal(refreshCalls, 9, 'rejected refresh is bounded to three attempts')
     tree = renderSettings()
     row = deepestWithText(tree, 'div', '模型标识：alpha')
     assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, true)
-    assert.ok(textOf(tree).includes('已完成'))
+    assert.ok(textOf(tree).includes('模型设置已保存，但对话模型列表尚未同步'))
+
+    // A synchronous throw is also contained and reported without undoing the successful save.
+    mode = 'throw'
+    visible.alpha = false
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
+    await wait(260)
+    await flush()
+    assert.equal(refreshCalls, 12, 'synchronous refresh failures are also bounded to three attempts')
+    tree = renderSettings()
+    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, false)
+    assert.ok(textOf(tree).includes('模型设置已保存，但对话模型列表尚未同步'))
   })
 })
 

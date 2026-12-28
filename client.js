@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const API = '/plugins/dsh-connect-doubaowork'
     const LOCALE_NS = 'dsh-connect-doubaowork'
+    const PROVIDER = 'doubaowork-v2'
     const EFFORT_LABEL_KEYS = { low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax' }
 
     const zh = {
@@ -47,6 +48,7 @@ window.__ModuleLoader__.load({
       removed: '已移除账号',
       processing: '处理中…',
       done: '已完成',
+      catalogSyncFailed: '模型设置已保存，但对话模型列表尚未同步；请重试或重启 DSH。',
       operationFailed: '操作失败',
       loading: '加载中…',
       on: '开',
@@ -182,6 +184,7 @@ window.__ModuleLoader__.load({
       removed: 'Account removed',
       processing: 'Working…',
       done: 'Done',
+      catalogSyncFailed: 'Model settings were saved, but the chat model list has not synced yet. Retry or restart DSH.',
       operationFailed: 'Operation failed',
       loading: 'Loading…',
       on: 'On',
@@ -480,8 +483,15 @@ window.__ModuleLoader__.load({
       const [loadError, setLoadError] = React.useState('')
       const say = (ok, msg) => setNote({ ok, msg })
       const anyPending = Object.keys(pending).length > 0
-      const notifyCatalog = () => {
-        if (typeof refreshModelCatalog === 'function') refreshModelCatalog()
+      const notifyCatalog = (expected) => {
+        if (typeof refreshModelCatalog !== 'function') return Promise.resolve(false)
+        return Promise.resolve()
+          .then(() => refreshModelCatalog(expected))
+          .then((ok) => ok !== false, () => false)
+          .then((ok) => {
+            if (!ok) say(false, t('catalogSyncFailed'))
+            return ok
+          })
       }
       const loadModels = React.useCallback(() => {
         setLoadError('')
@@ -494,17 +504,18 @@ window.__ModuleLoader__.load({
         })
       }, [])
       React.useEffect(() => { loadModels() }, [loadModels])
+      React.useEffect(() => { void notifyCatalog() }, [])
 
       const refreshCatalog = () => {
         if (busy !== '' || anyPending) return
         setBusy('refresh'); say(true, t('processing'))
+        const synced = notifyCatalog()
         request('/readings/menu', t, 'POST', { force: true }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
-          notifyCatalog()
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
-            else { setData(view); say(true, t('done')) }
+            else { setData(view); synced.then((ok) => { if (ok) say(true, t('done')) }) }
           })
         })
       }
@@ -512,13 +523,13 @@ window.__ModuleLoader__.load({
       const saveGlobalDefault = (next) => {
         if (busy !== '' || anyPending) return
         setBusy('global')
+        const synced = notifyCatalog()
         request('/settings', t, 'POST', { defaultEffort: next }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
-          notifyCatalog()
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
-            else { setData(view); say(true, t('done')) }
+            else { setData(view); synced.then((ok) => { if (ok) say(true, t('done')) }) }
           })
         })
       }
@@ -551,7 +562,7 @@ window.__ModuleLoader__.load({
           }
           setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: saved } } : prev)
           say(true, t('done'))
-          notifyCatalog()
+          void notifyCatalog({ key: saved.key || key, visible: saved.visible })
         })
       }
 
@@ -899,25 +910,35 @@ window.__ModuleLoader__.load({
 
     return {
       name: 'dsh-connect-doubaowork-client',
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'modelDirectories'],
       apply(ctx) {
         const disposers = []
-        let refreshModelCatalog = () => {}
-        const bindModelDirectories = (scope) => {
-          const directories = scope && scope.modelDirectories
-          if (!directories || typeof directories.refreshCatalog !== 'function') return
-          refreshModelCatalog = () => {
-            try {
-              const task = directories.refreshCatalog()
-              if (task && typeof task.catch === 'function') task.catch(() => {})
-            } catch { /* catalog refresh is best-effort; Host events remain a fallback */ }
-          }
+        const directories = ctx.modelDirectories
+        const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+        const catalogContains = (key) => {
+          const snapshot = directories && directories.catalogState && typeof directories.catalogState.getSnapshot === 'function'
+            ? directories.catalogState.getSnapshot()
+            : null
+          if (!snapshot || snapshot.status !== 'ready' || !snapshot.value) return null
+          const group = (snapshot.value.groups || []).find((entry) => entry.id === PROVIDER)
+          return Boolean(group && group.models && group.models.some((model) => model.id === key))
         }
-        if (typeof ctx.inject === 'function') {
-          const disposeCatalog = ctx.inject(['modelDirectories'], (scope) => { bindModelDirectories(scope) })
-          if (typeof disposeCatalog === 'function') disposers.push(disposeCatalog)
-        } else {
-          bindModelDirectories(ctx)
+        const refreshModelCatalog = async (expected) => {
+          if (!directories || typeof directories.refreshCatalog !== 'function') return false
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            let refreshed = false
+            try {
+              await directories.refreshCatalog()
+              refreshed = true
+            } catch { /* retry below; Host events remain an additional refresh path */ }
+            if (refreshed) {
+              const contains = catalogContains(expected && expected.key)
+              if (!expected && contains !== null) return true
+              if (expected && contains !== null && contains === Boolean(expected.visible)) return true
+            }
+            if (attempt < 2) await delay(40 * (attempt + 1))
+          }
+          return false
         }
         if (typeof ctx.locale?.register === 'function') {
           disposers.push(ctx.locale.register(LOCALE_NS, { zh, en }))
@@ -930,7 +951,7 @@ window.__ModuleLoader__.load({
           order: 37,
           label: () => t('title'),
           locale: LOCALE_NS,
-          inject: () => ({ t: rawT, refreshModelCatalog: () => refreshModelCatalog() }),
+          inject: () => ({ t: rawT, refreshModelCatalog }),
         }, SettingsSection)
         if (typeof ctx.slots.inject === 'function') disposers.push(ctx.slots.inject('settings.section', register))
         else disposers.push(register())
