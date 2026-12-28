@@ -35,6 +35,8 @@ test('Config schema rejects invalid values loudly', () => {
   assert.throws(() => readConfig({ maxConcurrent: 99 }))
   assert.throws(() => readConfig({ idleTimeoutSeconds: 1 }))
   assert.throws(() => readConfig({ defaultEffort: 'ultra' }))
+  assert.throws(() => readConfig({ maxConcurrent: 1.5 }), /必须是整数/)
+  assert.throws(() => readConfig({ minIntervalMs: '1500' }), /必须是整数/)
   if (!usingSchemastery) {
     assert.throws(() => normalizeConfig({ autoRelayFallback: 'yes' }))
   }

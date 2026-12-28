@@ -201,6 +201,44 @@ function countNodes(node) {
   return count
 }
 
+function modelCard(tree, key) {
+  const cards = findHost(tree, (node) => node.tag === 'div' && node.props['data-model-key'] === key)
+  assert.equal(cards.length, 1, 'expected exactly one model card for ' + key)
+  return cards[0]
+}
+
+function settingsParts(tree) {
+  assert.equal(tree.children.length, 3, 'settings layout has a header, tabs and the active panel')
+  const [header, tablist, panel] = tree.children
+  assert.equal(header.tag, 'div')
+  assert.equal(header.children.length, 2, 'the settings header holds the title and reserved feedback slot')
+  assert.equal(tablist.props.role, 'tablist')
+  assert.equal(panel.props.role, 'tabpanel')
+  return { header, title: header.children[0], slot: header.children[1], tablist, panel }
+}
+
+function runtimeForm(tree) {
+  const forms = findHost(tree, (node) => node.tag === 'details' && node.props['data-runtime-form'] === 'true')
+  assert.equal(forms.length, 1, 'expected exactly one advanced runtime settings form')
+  return forms[0]
+}
+
+function runtimeInputs(tree) {
+  return findHost(runtimeForm(tree), (node) => node.tag === 'input' && node.props.type === 'number' && node.props['data-runtime-key'])
+}
+
+function runtimeInput(tree, key) {
+  const input = runtimeInputs(tree).find((node) => node.props['data-runtime-key'] === key)
+  assert.ok(input, 'runtime input not found: ' + key)
+  return input
+}
+
+function submitRuntime(tree) {
+  const forms = findHost(runtimeForm(tree), (node) => node.tag === 'form')
+  assert.equal(forms.length, 1, 'runtime settings form element missing')
+  forms[0].props.onSubmit({ preventDefault() {} })
+}
+
 function deepestWithText(tree, tag, text) {
   const nodes = findHost(tree, (node) => node.tag === tag && textOf(node).includes(text)
     && (findHost(node, (child) => child.tag === 'input' || child.tag === 'select').length > 0))
@@ -395,6 +433,7 @@ async function withClient(locale, options, run) {
     }
     if (suffix === '/settings' && method === 'POST') {
       fixtures.status.config = { ...fixtures.status.config, ...body }
+      fixtures.diagnostics.config = fixtures.status.config
       if (body.defaultEffort) {
         fixtures.models.globalDefaultEffort = body.defaultEffort
         fixtures.models.effective.beta = { ...fixtures.models.effective.beta, defaultEffort: body.defaultEffort }
@@ -544,6 +583,135 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.equal(text.includes('sessionid'), false)
     })
   }
+})
+
+test('settings title is enlarged and operation feedback uses the reserved slot above tabs', async () => {
+  await withClient('zh', {
+    fetch: async ({ suffix, method }) => {
+      if (suffix === '/model-preferences' && method === 'POST') {
+        return { status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟保存失败' }) }
+      }
+      return null
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    let tree = renderSettings()
+    let parts = settingsParts(tree)
+    assert.equal(parts.header.props.style.flexDirection, 'column')
+    assert.equal(parts.title.tag, 'strong')
+    assert.equal(textOf(parts.title), '豆包工作')
+    assert.equal(parts.title.props.style.fontSize, 20)
+    assert.ok(parts.title.props.style.fontSize > 13, 'the settings title is larger than body copy')
+    assert.equal(parts.title.props.style.fontWeight, 700)
+    assert.equal(parts.title.props.style.margin, 0)
+    assert.equal(parts.slot.props.role, 'status')
+    assert.equal(parts.slot.props['aria-live'], 'polite')
+    assert.equal(parts.slot.props['aria-atomic'], 'true')
+    assert.equal(parts.slot.props['data-feedback'], 'empty')
+    assert.ok(parts.slot.props.style.minHeight >= 32, 'the empty feedback slot keeps its baseline height')
+    assert.equal(textOf(parts.slot).trim(), '')
+    assert.ok(findHost(tree, (node) => node === parts.tablist || (node.tag === 'div' && node.props.role === 'tablist'))[0], 'the tablist follows the header')
+
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty')
+    assert.equal(textOf(parts.slot).trim(), '', 'loading the active tab does not fabricate a status message')
+
+    tree = await switchTo('模型')
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty', 'feedback starts empty on the newly active tab')
+    findButton(tree, '刷新模型目录').props.onClick()
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success')
+    assert.equal(parts.slot.props.role, 'status')
+    assert.equal(parts.slot.props['aria-live'], 'polite')
+    assert.ok(textOf(parts.slot).includes('已完成'))
+    assert.equal(textOf(parts.panel).includes('已完成'), false, 'success feedback lives only in the header slot')
+    assert.equal(findHost(parts.slot, (node) => node.tag === 'svg' && node.props['aria-hidden'] === 'true').length, 1, 'status icons are decorative')
+
+    const row = modelCard(tree, 'alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'error')
+    assert.equal(parts.slot.props.role, 'alert')
+    assert.equal(parts.slot.props['aria-live'], 'assertive')
+    assert.ok(textOf(parts.slot).includes('模拟保存失败'))
+    assert.equal(textOf(parts.panel).includes('模拟保存失败'), false, 'failure feedback lives only in the header slot')
+
+    tree = await switchTo('能力')
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty', 'changing tabs clears the previous tab feedback')
+    assert.equal(textOf(parts.slot).trim(), '')
+    assert.equal(textOf(parts.panel).includes('模拟保存失败'), false)
+  })
+})
+
+test('feedback from an inactive tab cannot overwrite current tab feedback', async () => {
+  const gate = deferred()
+  await withClient('zh', {
+    fetch: async ({ suffix, method }) => {
+      if (suffix === '/model-preferences' && method === 'POST') return (await gate.promise) ?? null
+      return null
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('模型')
+    let parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty')
+    const row = modelCard(tree, 'alpha')
+    findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
+    await flush(1)
+    assert.equal(settingsParts(tree).slot.props['data-feedback'], 'empty', 'the pending save reports no result yet')
+
+    tree = await switchTo('能力')
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty')
+    const estimateLabel = findHost(tree, (node) => node.tag === 'label' && textOf(node).includes('估算用量'))[0]
+    findHost(estimateLabel, (node) => node.tag === 'input')[0].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success')
+    assert.ok(textOf(parts.slot).includes('已完成'))
+
+    gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '迟到的模型失败' }) })
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success', 'the old tab failure is ignored while another tab is active')
+    assert.equal(parts.slot.props.role, 'status')
+    assert.ok(textOf(parts.slot).includes('已完成'))
+    assert.equal(textOf(parts.slot).includes('迟到的模型失败'), false)
+    assert.equal(textOf(tree).includes('迟到的模型失败'), false)
+
+    tree = await switchTo('模型')
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'empty', 'returning to the original tab starts without stale feedback')
+  })
+})
+
+test('SDK version failure is announced in the shared feedback slot', async () => {
+  await withClient('zh', {
+    fetch: async ({ suffix }) => {
+      if (suffix === '/version') return { status: 200, text: async () => JSON.stringify({ ok: false, error: '版本读取失败' }) }
+      return null
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    renderSettings()
+    await flush()
+    const tree = await switchTo('SDK')
+    const parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'error')
+    assert.equal(parts.slot.props.role, 'alert')
+    assert.ok(textOf(parts.slot).includes('版本读取失败'))
+    assert.equal(textOf(parts.panel).includes('版本读取失败'), false, 'the SDK panel no longer duplicates the error')
+    assert.equal(textOf(parts.panel).trim(), '', 'no stale loading text is shown after the SDK request failed')
+  })
 })
 
 test('Account pool shows each account own quota and points, refreshes only its target, and keeps stale values on failure', async () => {
@@ -1010,20 +1178,43 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     renderSettings()
     await flush()
     let tree = await switchTo('模型')
-    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    let row = modelCard(tree, 'alpha')
     assert.ok(row, 'alpha model row missing')
+    assert.equal(row.children.length, 2, 'each model card is a two-row layout')
+    const [primaryRow, optionsRow] = row.children
+    assert.equal(primaryRow.props.style.display, 'flex')
+    assert.equal(primaryRow.props.style.flexWrap, 'wrap', 'the first row can wrap on narrow screens')
+    assert.equal(optionsRow.props.style.display, 'flex')
+    assert.equal(optionsRow.props.style.flexWrap, 'wrap', 'the second row can wrap on narrow screens')
+    assert.deepEqual(primaryRow.children.map((n) => n.tag), ['label', 'strong', 'label', 'label'])
+    assert.deepEqual(optionsRow.children.map((n) => n.tag), ['div', 'label'])
+
     let checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, false, true, true, true])
-    assert.ok(textOf(row).includes('支持图片'))
-    assert.ok(textOf(row).includes('仅声明'))
-    assert.ok(textOf(row).includes('深度思考'))
+    const visibilityLabel = primaryRow.children[0]
+    assert.equal(textOf(visibilityLabel).trim(), '', 'the visibility checkbox has no visible label text')
+    assert.equal(checkboxes[0].props['aria-label'], '显示到对话框')
+    assert.equal(visibilityLabel.props.title, '显示到对话框')
+    const name = primaryRow.children[1]
+    assert.equal(textOf(name), 'Alpha')
+    assert.equal(name.props.title, '模型标识：alpha · fast · 上下文 128000')
+    const primaryText = textOf(primaryRow)
+    assert.ok(primaryText.includes('支持图片'))
+    assert.ok(primaryText.includes('深度思考'))
+    for (const hiddenText of ['显示到对话框', '仅声明', '模型标识', '上下文', 'fast']) {
+      assert.equal(primaryText.includes(hiddenText), false, 'secondary text stays out of the first row: ' + hiddenText)
+    }
     const imageLabel = findHost(row, (n) => n.tag === 'label' && textOf(n).includes('支持图片'))[0]
     assert.equal(imageLabel.props.title, '仅能力声明，当前不发送图片')
     const deepLabel = findHost(row, (n) => n.tag === 'label' && textOf(n).trim() === '深度思考')[0]
     assert.ok(deepLabel, 'per-model deepThink checkbox missing')
     assert.equal(deepLabel.props.title, '深度思考按模型独立保存，只影响使用该模型的请求；实际效果取决于上游是否支持。')
+    assert.ok(textOf(optionsRow).includes('可用推理强度'))
+    assert.ok(textOf(optionsRow).includes('默认强度'))
+    assert.equal(findHost(optionsRow, (n) => n.tag === 'select')[0].props.value, 'high')
     assert.ok(textOf(tree).includes('深度思考按模型独立保存'))
     assert.ok(textOf(tree).includes('图片不会被上传'))
+    assert.ok(textOf(tree).includes('模型目录：2 个 · 显示到对话框 2 个'), 'summary copy outside the cards is unchanged')
 
     // Hide alpha; beta remains the only visible model and its visibility checkbox must lock.
     checkboxes[0].props.onChange({ target: { checked: false } })
@@ -1031,7 +1222,7 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     tree = renderSettings()
     let post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
     assert.deepEqual(post.body, { key: 'alpha', preference: { visible: false, supportsImages: false, deepThink: false, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.deepEqual(checkboxes.map((n) => n.props.checked), [false, false, false, true, true, true], 'hidden model values are preserved')
     assert.equal(checkboxes[0].props.disabled, false, 'a non-last hidden model can be shown again')
@@ -1041,10 +1232,13 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     assert.equal(select.props.value, 'high')
     const disabledGroup = findHost(row, (node) => node.props && node.props['aria-disabled'] === 'true')[0]
     assert.ok(disabledGroup, 'disabled options expose their disabled group state')
-    assert.deepEqual(findHost(disabledGroup, (node) => node.tag === 'input').map((node) => node.props.checked), [false, false, true, true, true])
-    assert.ok(textOf(row).includes('已从对话框隐藏；重新显示后可编辑其他选项。'))
+    assert.equal(disabledGroup, row.children[1], 'only the second row is marked disabled')
+    assert.deepEqual(findHost(disabledGroup, (node) => node.tag === 'input').map((node) => node.props.checked), [true, true, true])
+    assert.equal(disabledGroup.props.title, '已从对话框隐藏；重新显示后可编辑其他选项。')
+    assert.equal(textOf(row).includes('已从对话框隐藏'), false, 'the hidden hint moves to a tooltip instead of adding a third row')
+    assert.equal(findHost(row, (n) => n.tag === 'label' && textOf(n).includes('支持图片'))[0].props.title, '仅能力声明，当前不发送图片 · 已从对话框隐藏；重新显示后可编辑其他选项。')
 
-    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    let betaRow = modelCard(tree, 'beta')
     let betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(betaInputs[0].props.checked, true)
     assert.equal(betaInputs[0].props.disabled, true, 'the last visible model cannot be hidden')
@@ -1059,12 +1253,14 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
     assert.equal(post.body.key, 'alpha')
     assert.equal(post.body.preference.visible, true)
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, false, false, true, true, true])
     assert.ok(checkboxes.every((node) => !node.props.disabled))
     assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, false)
     assert.equal(textOf(row).includes('已从对话框隐藏'), false)
+    assert.equal(findHost(row, (node) => node.props && node.props['aria-disabled'] === 'true').length, 0)
+    assert.equal(findHost(row, (n) => n.tag === 'label' && textOf(n).includes('支持图片'))[0].props.title, '仅能力声明，当前不发送图片')
 
     // Enable only alpha's image declaration.
     checkboxes[1].props.onChange({ target: { checked: true } })
@@ -1075,7 +1271,7 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     assert.equal(post.body.preference.supportsImages, true)
     assert.equal(post.body.preference.visible, true)
     assert.equal(post.body.preference.deepThink, false)
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[1].props.checked, true)
 
@@ -1087,10 +1283,10 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     assert.deepEqual(post.body, { key: 'alpha', preference: { visible: true, supportsImages: true, deepThink: true, efforts: ['low', 'medium', 'high'], defaultEffort: 'high' } })
     assert.ok(calls.filter((c) => c.suffix === '/model-preferences').every((c) => c.body.key === 'alpha'))
     assert.equal(fixtures.models.effective.beta.deepThink, false, 'toggling alpha must not enable beta deepThink')
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.deepEqual(checkboxes.map((n) => n.props.checked), [true, true, true, true, true, true])
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    betaRow = modelCard(tree, 'beta')
     betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(betaInputs[2].props.checked, false)
 
@@ -1100,7 +1296,7 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     tree = renderSettings()
     post = calls.filter((c) => c.suffix === '/model-preferences').at(-1)
     assert.deepEqual(post.body.preference, { visible: true, supportsImages: true, deepThink: true, efforts: ['low', 'medium'], defaultEffort: 'low' })
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.deepEqual(checkboxes.slice(3).map((n) => n.props.checked), [true, true, false])
     select = findHost(row, (node) => node.tag === 'select')[0]
@@ -1115,12 +1311,12 @@ test('Models tab saves visibility, image declaration, per-model deepThink, effor
     assert.equal(post.body.preference.deepThink, true)
     // Uncheck medium: only low remains, so its checkbox must lock.
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     checkboxes[4].props.onChange({ target: { checked: false } })
     await flush()
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[3].props.checked, true)
     assert.equal(checkboxes[3].props.disabled, true)
@@ -1145,7 +1341,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     renderSettings()
     await flush()
     let tree = await switchTo('模型')
-    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    let row = modelCard(tree, 'alpha')
     let checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
 
     // The clicked value must update in the same render; only alpha becomes busy.
@@ -1153,13 +1349,13 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     await flush(1)
     assert.equal(replies.length, 1, 'image declaration request should be pending')
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[1].props.checked, true, 'optimistic value must not snap back while saving')
     assert.equal(row.props['aria-busy'], 'true')
     assert.ok(checkboxes.every((node) => node.props.disabled), 'all controls in the saving row are locked')
     assert.equal(findHost(row, (node) => node.tag === 'select')[0].props.disabled, true)
-    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    let betaRow = modelCard(tree, 'beta')
     let betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.ok(betaInputs.every((node) => !node.props.disabled), 'another model row must remain interactive')
     assert.deepEqual(betaInputs.map((node) => node.props.checked), [true, false, false, true, true, true, true, true])
@@ -1168,14 +1364,14 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     replies[0].gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟保存失败' }) })
     await flush()
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[1].props.checked, false, 'failed save rolls back its optimistic value')
     assert.equal(row.props['aria-busy'], undefined)
     assert.ok(checkboxes.every((node) => !node.props.disabled), 'failed row unlocks after rollback')
     assert.ok(textOf(tree).includes('模拟保存失败'))
     assert.equal(directory.calls.length, 1, 'a failed save must not add a catalog refresh beyond the initial sync')
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    betaRow = modelCard(tree, 'beta')
     betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.ok(betaInputs.every((node) => !node.props.disabled))
     assert.equal(betaInputs[1].props.checked, false, 'failure of alpha must not touch beta')
@@ -1186,12 +1382,12 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     await flush(1)
     assert.equal(replies.length, 2)
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[0].props.checked, false)
     assert.equal(row.props['aria-busy'], 'true')
     assert.ok(checkboxes.every((node) => node.props.disabled), 'saving a hide keeps every alpha control locked')
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    betaRow = modelCard(tree, 'beta')
     assert.equal(findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.disabled, false)
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.disabled, false)
 
@@ -1199,13 +1395,14 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     replies[1].gate.resolve(null)
     await flush()
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[0].props.checked, false)
     assert.equal(row.props['aria-busy'], undefined)
     assert.equal(checkboxes[0].props.disabled, false, 'the saved hidden row can still be shown again')
     assert.ok(checkboxes.slice(1).every((node) => node.props.disabled), 'saved hidden options stay disabled')
-    assert.ok(textOf(row).includes('已从对话框隐藏'))
+    assert.equal(textOf(row).includes('已从对话框隐藏'), false)
+    assert.equal(findHost(row, (node) => node.props && node.props['aria-disabled'] === 'true')[0].props.title, '已从对话框隐藏；重新显示后可编辑其他选项。')
     assert.ok(textOf(tree).includes('已完成'))
     assert.equal(directory.calls.length, 2, 'a successful save refreshes the current shared catalog exactly once after initial sync')
 
@@ -1214,7 +1411,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     await flush(1)
     assert.equal(replies.length, 3)
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(checkboxes[0].props.checked, true)
     assert.equal(row.props['aria-busy'], 'true')
@@ -1225,7 +1422,7 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     replies[2].gate.resolve(null)
     await flush()
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(row.props['aria-busy'], undefined)
     assert.ok(checkboxes.every((node) => !node.props.disabled))
@@ -1238,12 +1435,12 @@ test('Models tab saves optimistically per row and rolls back only the failed mod
     await flush(1)
     assert.equal(replies.length, 4)
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     assert.equal(row.props['aria-busy'], 'true')
     replies[3].gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: false, error: '模拟隐藏失败' }) })
     await flush()
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     checkboxes = findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.equal(row.props['aria-busy'], undefined)
     assert.ok(checkboxes.every((node) => !node.props.disabled), 'rollback from hidden to visible unlocks all options')
@@ -1269,13 +1466,13 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     renderSettings()
     await flush()
     let tree = await switchTo('模型')
-    let alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
+    let alphaRow = modelCard(tree, 'alpha')
     findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
     await flush(1)
     assert.equal(gates.length, 1)
 
     tree = renderSettings()
-    let betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    let betaRow = modelCard(tree, 'beta')
     const betaInputs = findHost(betaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')
     assert.ok(betaInputs.every((node) => !node.props.disabled), 'saving alpha must not lock beta controls')
     const betaSelect = findHost(betaRow, (node) => node.tag === 'select')[0]
@@ -1285,8 +1482,8 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     assert.deepEqual(gates.map((entry) => entry.key), ['alpha', 'beta'])
 
     tree = renderSettings()
-    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    alphaRow = modelCard(tree, 'alpha')
+    betaRow = modelCard(tree, 'beta')
     assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true)
     assert.equal(alphaRow.props['aria-busy'], 'true')
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
@@ -1297,8 +1494,8 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     gates.find((entry) => entry.key === 'beta').gate.resolve(null)
     await flush()
     tree = renderSettings()
-    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    alphaRow = modelCard(tree, 'alpha')
+    betaRow = modelCard(tree, 'beta')
     assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true, 'older reply for beta must not overwrite alpha optimistic state')
     assert.equal(alphaRow.props['aria-busy'], 'true')
     assert.equal(betaRow.props['aria-busy'], undefined)
@@ -1309,8 +1506,8 @@ test('Models tab allows concurrent model saves and merges out-of-order replies b
     gates.find((entry) => entry.key === 'alpha').gate.resolve(null)
     await flush()
     tree = renderSettings()
-    alphaRow = deepestWithText(tree, 'div', '模型标识：alpha')
-    betaRow = deepestWithText(tree, 'div', '模型标识：beta')
+    alphaRow = modelCard(tree, 'alpha')
+    betaRow = modelCard(tree, 'beta')
     assert.equal(findHost(alphaRow, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.checked, true)
     assert.equal(findHost(betaRow, (node) => node.tag === 'select')[0].props.value, 'low')
     assert.equal(alphaRow.props['aria-busy'], undefined)
@@ -1352,7 +1549,7 @@ test('Models tab verifies the shared catalog, retries a stale read, and warns af
     await flush()
     assert.equal(refreshCalls, 1, 'opening Models tab synchronizes the existing shared catalog')
 
-    let row = deepestWithText(tree, 'div', '模型标识：alpha')
+    let row = modelCard(tree, 'alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[1].props.onChange({ target: { checked: true } })
     await flush()
     assert.equal(refreshCalls, 2, 'preference save verifies the refreshed shared catalog')
@@ -1372,13 +1569,13 @@ test('Models tab verifies the shared catalog, retries a stale read, and warns af
     mode = 'staleOnce'
     visible.alpha = false
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
     await wait(120)
     await flush()
     assert.equal(refreshCalls, 6, 'a stale catalog read must trigger exactly one corrective retry')
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, false)
     assert.ok(textOf(tree).includes('已完成'))
     assert.equal(textOf(tree).includes('对话模型列表尚未同步'), false)
@@ -1387,13 +1584,13 @@ test('Models tab verifies the shared catalog, retries a stale read, and warns af
     mode = 'reject'
     visible.alpha = true
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: true } })
     await wait(260)
     await flush()
     assert.equal(refreshCalls, 9, 'rejected refresh is bounded to three attempts')
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, true)
     assert.ok(textOf(tree).includes('模型设置已保存，但对话模型列表尚未同步'))
 
@@ -1401,13 +1598,13 @@ test('Models tab verifies the shared catalog, retries a stale read, and warns af
     mode = 'throw'
     visible.alpha = false
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.onChange({ target: { checked: false } })
     await wait(260)
     await flush()
     assert.equal(refreshCalls, 12, 'synchronous refresh failures are also bounded to three attempts')
     tree = renderSettings()
-    row = deepestWithText(tree, 'div', '模型标识：alpha')
+    row = modelCard(tree, 'alpha')
     assert.equal(findHost(row, (node) => node.tag === 'input' && node.props.type === 'checkbox')[0].props.checked, false)
     assert.ok(textOf(tree).includes('模型设置已保存，但对话模型列表尚未同步'))
   })
@@ -1479,5 +1676,166 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     assert.ok(text.includes('GET       /plugins/dsh-connect-doubaowork/models'))
     assert.ok(text.includes('node scripts/capture-identity.mjs --status'))
     assert.ok(text.includes('model.preferences'))
+  })
+})
+
+test('Capabilities exposes five collapsed advanced runtime inputs and saves normalized values', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('能力')
+    let form = runtimeForm(tree)
+    assert.equal(form.props.open, undefined, 'runtime settings are collapsed by default')
+    let text = textOf(form)
+    assert.ok(text.includes('运行配置（高级）'))
+    assert.ok(text.includes('仅影响后续请求'))
+    assert.ok(text.includes('风控风险'))
+    let inputs = runtimeInputs(tree)
+    assert.deepEqual(inputs.map((node) => node.props['data-runtime-key']), ['maxConcurrent', 'minIntervalMs', 'jitterMs', 'idleTimeoutSeconds', 'requestTimeoutSeconds'])
+    assert.deepEqual(inputs.map((node) => node.props.value), ['1', '1500', '500', '45', '120'])
+    assert.deepEqual(inputs.map((node) => node.props.min), [1, 0, 0, 5, 10])
+    assert.deepEqual(inputs.map((node) => node.props.max), [4, 60000, 15000, 600, 1800])
+    assert.ok(inputs.every((node) => node.props.step === 1 && node.props.disabled === false && node.props['aria-invalid'] === undefined))
+    for (const excluded of ['riskCooldownMinutes', 'cdpPort', 'autoRefreshMinutes', 'deepThink', 'defaultEffort']) {
+      assert.equal(inputs.some((node) => node.props['data-runtime-key'] === excluded), false, 'runtime form does not expose ' + excluded)
+    }
+    assert.ok(text.includes('毫秒') && text.includes('秒'))
+
+    const changed = { maxConcurrent: '2', minIntervalMs: '800', jitterMs: '0', idleTimeoutSeconds: '30', requestTimeoutSeconds: '300' }
+    for (const [key, value] of Object.entries(changed)) runtimeInput(tree, key).props.onChange({ target: { value } })
+    tree = renderSettings()
+    assert.deepEqual(runtimeInputs(tree).map((node) => node.props.value), ['2', '800', '0', '30', '300'])
+
+    submitRuntime(tree)
+    await flush()
+    const posts = calls.filter((call) => call.suffix === '/settings' && call.method === 'POST')
+    assert.equal(posts.length, 1)
+    assert.deepEqual(posts[0].body, { maxConcurrent: 2, minIntervalMs: 800, jitterMs: 0, idleTimeoutSeconds: 30, requestTimeoutSeconds: 300 })
+    tree = renderSettings()
+    const parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success')
+    assert.ok(textOf(parts.slot).includes('运行配置已保存'))
+    assert.deepEqual(runtimeInputs(tree).map((node) => node.props.value), ['2', '800', '0', '30', '300'])
+    assert.ok(runtimeInputs(tree).every((node) => node.props.disabled === false), 'the form unlocks after a successful save')
+
+    tree = await switchTo('诊断')
+    text = textOf(tree)
+    assert.ok(text.includes('并发=2'))
+    assert.ok(text.includes('间隔=800ms'))
+    assert.ok(text.includes('空闲超时=30s'))
+    assert.ok(text.includes('总超时=300s'))
+  })
+})
+
+test('runtime form locks its inputs and capability switches while saving', async () => {
+  const gate = deferred()
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body }) => {
+      if (suffix === '/settings' && method === 'POST' && body && Object.prototype.hasOwnProperty.call(body, 'maxConcurrent')) {
+        return (await gate.promise) ?? null
+      }
+      return null
+    },
+  }, async ({ renderSettings, switchTo }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('能力')
+    runtimeInput(tree, 'maxConcurrent').props.onChange({ target: { value: '2' } })
+    tree = renderSettings()
+    submitRuntime(tree)
+    await flush(1)
+    tree = renderSettings()
+    let parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success')
+    assert.ok(textOf(parts.slot).includes('保存中…'))
+    assert.ok(runtimeInputs(tree).every((node) => node.props.disabled === true), 'all runtime inputs are locked while saving')
+    const save = findButton(tree, '保存中…')
+    assert.ok(save)
+    assert.equal(save.props.disabled, true)
+    const estimateLabel = findHost(tree, (node) => node.tag === 'label' && textOf(node).includes('估算用量'))[0]
+    assert.equal(findHost(estimateLabel, (node) => node.tag === 'input')[0].props.disabled, true, 'conflicting capability switches wait for the save')
+
+    gate.resolve(null)
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.ok(textOf(parts.slot).includes('运行配置已保存'))
+    assert.ok(runtimeInputs(tree).every((node) => node.props.disabled === false))
+    assert.equal(findButton(tree, '保存运行配置').props.disabled, false)
+  })
+})
+
+test('runtime form blocks non-integer, empty and out-of-range values without posting', async () => {
+  await withClient('zh', null, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('能力')
+    const cases = [
+      ['maxConcurrent', '', '单账号最大并发 必须是整数'],
+      ['minIntervalMs', '1.5', '请求最小间隔 必须是整数'],
+      ['jitterMs', '15001', '间隔抖动 必须在 0–15000 之间'],
+      ['idleTimeoutSeconds', '4', '流空闲超时 必须在 5–600 之间'],
+      ['requestTimeoutSeconds', '1801', '请求总超时 必须在 10–1800 之间'],
+    ]
+    for (const [key, invalid, message] of cases) {
+      const original = runtimeInput(tree, key).props.value
+      runtimeInput(tree, key).props.onChange({ target: { value: invalid } })
+      tree = renderSettings()
+      submitRuntime(tree)
+      tree = renderSettings()
+      assert.equal(runtimeInput(tree, key).props['aria-invalid'], 'true', key + ' should be marked invalid')
+      assert.ok(textOf(runtimeForm(tree)).includes(message), 'the field shows its own validation message')
+      const parts = settingsParts(tree)
+      assert.equal(parts.slot.props['data-feedback'], 'error')
+      assert.equal(parts.slot.props.role, 'alert')
+      assert.ok(textOf(parts.slot).includes(message), 'the shared feedback region names the invalid field')
+      assert.equal(calls.filter((call) => call.suffix === '/settings' && call.method === 'POST').length, 0, 'invalid input must not be posted')
+      runtimeInput(tree, key).props.onChange({ target: { value: original } })
+      tree = renderSettings()
+      assert.equal(runtimeInput(tree, key).props['aria-invalid'], undefined, 'editing clears the field error')
+    }
+  })
+})
+
+test('runtime form keeps its draft when saving fails and when another capability refreshes status', async () => {
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body }) => {
+      if (suffix === '/settings' && method === 'POST' && Object.prototype.hasOwnProperty.call(body || {}, 'maxConcurrent')) {
+        return { status: 400, text: async () => JSON.stringify({ ok: false, error: '模拟运行配置保存失败' }) }
+      }
+      return null
+    },
+  }, async ({ renderSettings, switchTo, calls }) => {
+    renderSettings()
+    await flush()
+    let tree = await switchTo('能力')
+    runtimeInput(tree, 'maxConcurrent').props.onChange({ target: { value: '3' } })
+    runtimeInput(tree, 'minIntervalMs').props.onChange({ target: { value: '900' } })
+    tree = renderSettings()
+    submitRuntime(tree)
+    await flush()
+    let post = calls.filter((call) => call.suffix === '/settings' && call.method === 'POST').at(-1)
+    assert.equal(post.body.maxConcurrent, 3)
+    assert.equal(post.body.minIntervalMs, 900)
+    tree = renderSettings()
+    let parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'error')
+    assert.equal(parts.slot.props.role, 'alert')
+    assert.ok(textOf(parts.slot).includes('模拟运行配置保存失败'))
+    assert.equal(runtimeInput(tree, 'maxConcurrent').props.value, '3', 'failed save keeps the edited draft')
+    assert.equal(runtimeInput(tree, 'minIntervalMs').props.value, '900')
+    assert.equal(runtimeInput(tree, 'maxConcurrent').props.disabled, false)
+
+    const estimateLabel = findHost(tree, (node) => node.tag === 'label' && textOf(node).includes('估算用量'))[0]
+    findHost(estimateLabel, (node) => node.tag === 'input')[0].props.onChange({ target: { checked: false } })
+    await flush()
+    tree = renderSettings()
+    parts = settingsParts(tree)
+    assert.equal(parts.slot.props['data-feedback'], 'success')
+    assert.ok(textOf(parts.slot).includes('已完成'))
+    post = calls.filter((call) => call.suffix === '/settings' && call.method === 'POST').at(-1)
+    assert.deepEqual(post.body, { estimateUsage: false })
+    assert.equal(runtimeInput(tree, 'maxConcurrent').props.value, '3', 'dirty runtime draft survives an unrelated status refresh')
+    assert.equal(runtimeInput(tree, 'minIntervalMs').props.value, '900')
   })
 })

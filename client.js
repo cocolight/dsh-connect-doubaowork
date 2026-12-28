@@ -15,6 +15,13 @@ window.__ModuleLoader__.load({
     const LOCALE_NS = 'dsh-connect-doubaowork'
     const PROVIDER = 'doubaowork-v2'
     const EFFORT_LABEL_KEYS = { low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax' }
+    const RUNTIME_CONFIG_FIELDS = [
+      { key: 'maxConcurrent', labelKey: 'runtimeMaxConcurrent', hintKey: 'runtimeMaxConcurrentHint', min: 1, max: 4, unitKey: '' },
+      { key: 'minIntervalMs', labelKey: 'runtimeMinIntervalMs', hintKey: 'runtimeMinIntervalMsHint', min: 0, max: 60000, unitKey: 'runtimeUnitMs' },
+      { key: 'jitterMs', labelKey: 'runtimeJitterMs', hintKey: 'runtimeJitterMsHint', min: 0, max: 15000, unitKey: 'runtimeUnitMs' },
+      { key: 'idleTimeoutSeconds', labelKey: 'runtimeIdleTimeoutSeconds', hintKey: 'runtimeIdleTimeoutSecondsHint', min: 5, max: 600, unitKey: 'runtimeUnitSeconds' },
+      { key: 'requestTimeoutSeconds', labelKey: 'runtimeRequestTimeoutSeconds', hintKey: 'runtimeRequestTimeoutSecondsHint', min: 10, max: 1800, unitKey: 'runtimeUnitSeconds' },
+    ]
 
     const zh = {
       title: '豆包工作',
@@ -178,6 +185,26 @@ window.__ModuleLoader__.load({
       capabilityRelayHint: '直连触发豆包风控时改用受控浏览器页面提交；关闭后不会自动走中继。',
       capabilityEstimate: '估算用量',
       capabilityEstimateHint: '根据文本估算 token 用量用于展示，不代表上游计费统计。',
+      runtimeTitle: '运行配置（高级）',
+      runtimeHint: '调整对话请求的并发、节流与超时。保存后仅影响后续请求，不会中断正在进行的回复。',
+      runtimeRiskHint: '调高并发或缩短间隔可能增加上游风控风险；不确定时请保持默认值。',
+      runtimeMaxConcurrent: '单账号最大并发',
+      runtimeMaxConcurrentHint: '同一账号同时进行的请求数。默认 1，范围 1–4。',
+      runtimeMinIntervalMs: '请求最小间隔',
+      runtimeMinIntervalMsHint: '同一账号相邻请求的最小间隔。默认 1500 毫秒，范围 0–60000。',
+      runtimeJitterMs: '间隔抖动',
+      runtimeJitterMsHint: '在最小间隔上增加的随机等待上限。默认 500 毫秒，范围 0–15000。',
+      runtimeIdleTimeoutSeconds: '流空闲超时',
+      runtimeIdleTimeoutSecondsHint: '流连续无数据多久后断开。默认 45 秒，范围 5–600。',
+      runtimeRequestTimeoutSeconds: '请求总超时',
+      runtimeRequestTimeoutSecondsHint: '单次请求的总时限。默认 120 秒，范围 10–1800。',
+      runtimeUnitMs: '毫秒',
+      runtimeUnitSeconds: '秒',
+      runtimeSave: '保存运行配置',
+      runtimeSaving: '保存中…',
+      runtimeSaved: '运行配置已保存',
+      runtimeInteger: '{field} 必须是整数',
+      runtimeRange: '{field} 必须在 {min}–{max} 之间',
       capabilitiesImplemented: '已接入能力',
       capabilitiesImageNote: '图片附件目前仅有按模型能力声明，没有实际的图片上传或视觉请求传输。',
       capAuthBrowser: '浏览器扫码登录',
@@ -394,6 +421,26 @@ window.__ModuleLoader__.load({
       capabilityRelayHint: 'Submits through a controlled browser page when direct access triggers Doubao risk control; when off, no automatic relay is used.',
       capabilityEstimate: 'Estimate token usage',
       capabilityEstimateHint: 'Estimates token usage from text for display; it is not upstream billing data.',
+      runtimeTitle: 'Runtime settings (advanced)',
+      runtimeHint: 'Adjust concurrency, pacing and timeouts for chat requests. Saved values affect later requests only; replies already in progress are not interrupted.',
+      runtimeRiskHint: 'Raising concurrency or shortening intervals may increase upstream risk-control exposure. Keep the defaults if unsure.',
+      runtimeMaxConcurrent: 'Max concurrency per account',
+      runtimeMaxConcurrentHint: 'Requests allowed at once for one account. Default 1; range 1–4.',
+      runtimeMinIntervalMs: 'Minimum request interval',
+      runtimeMinIntervalMsHint: 'Minimum gap between requests for one account. Default 1500 ms; range 0–60000.',
+      runtimeJitterMs: 'Interval jitter',
+      runtimeJitterMsHint: 'Maximum random delay added to the minimum interval. Default 500 ms; range 0–15000.',
+      runtimeIdleTimeoutSeconds: 'Stream idle timeout',
+      runtimeIdleTimeoutSecondsHint: 'Disconnect after a stream produces no data for this long. Default 45 s; range 5–600.',
+      runtimeRequestTimeoutSeconds: 'Request timeout',
+      runtimeRequestTimeoutSecondsHint: 'Total time limit for one request. Default 120 s; range 10–1800.',
+      runtimeUnitMs: 'ms',
+      runtimeUnitSeconds: 's',
+      runtimeSave: 'Save runtime settings',
+      runtimeSaving: 'Saving…',
+      runtimeSaved: 'Runtime settings saved',
+      runtimeInteger: '{field} must be an integer',
+      runtimeRange: '{field} must be between {min} and {max}',
       capabilitiesImplemented: 'Implemented capabilities',
       capabilitiesImageNote: 'Image attachments currently have a per-model capability declaration only; there is no actual image upload or vision request transport.',
       capAuthBrowser: 'Browser QR sign-in',
@@ -453,6 +500,12 @@ window.__ModuleLoader__.load({
 
     const styles = {
       wrap: { display: 'flex', flexDirection: 'column', gap: 12, padding: 16, fontFamily: 'system-ui, sans-serif', fontSize: 13 },
+      settingsHeader: { display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 },
+      title: { margin: 0, fontSize: 20, lineHeight: 1.3, fontWeight: 700, letterSpacing: '-0.01em' },
+      feedbackSlot: { display: 'flex', alignItems: 'center', minHeight: 32, minWidth: 0 },
+      feedback: { display: 'inline-flex', alignItems: 'flex-start', gap: 6, minWidth: 0, maxWidth: '100%', padding: '4px 10px', borderRadius: 6, border: '1px solid transparent', fontSize: 12.5, lineHeight: 1.5, overflowWrap: 'anywhere' },
+      feedbackOk: { color: '#1a7f37', background: '#dafbe1', borderColor: '#aceebb' },
+      feedbackErr: { color: '#cf222e', background: '#ffebe9', borderColor: '#ffcecb' },
       row: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
       btn: { padding: '5px 12px', border: '1px solid #d0d7de', borderRadius: 6, background: '#f6f8fa', cursor: 'pointer', fontSize: 13 },
       btnPrimary: { padding: '5px 12px', border: '1px solid #0969da', borderRadius: 6, background: '#0969da', color: '#fff', cursor: 'pointer', fontSize: 13 },
@@ -483,18 +536,30 @@ window.__ModuleLoader__.load({
       btnDanger: { padding: '5px 12px', border: '1px solid #ff8182', borderRadius: 6, background: '#fff', color: '#cf222e', cursor: 'pointer', fontSize: 13 },
       summaryBar: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: '#f6f8fa', fontSize: 12 },
       switchLabel: { display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 },
-      noteOk: { color: '#1a7f37', fontSize: 12 },
-      noteErr: { color: '#cf222e', fontSize: 12 },
       tabs: { display: 'flex', flexWrap: 'wrap', gap: 4, borderBottom: '1px solid #d0d7de' },
       tab: { padding: '6px 12px', border: 'none', borderBottom: '2px solid transparent', background: 'transparent', cursor: 'pointer', fontSize: 13, color: '#57606a' },
       tabActive: { padding: '6px 12px', border: 'none', borderBottom: '2px solid #0969da', background: 'transparent', cursor: 'pointer', fontSize: 13, color: '#0969da', fontWeight: 600 },
       panel: { display: 'flex', flexDirection: 'column', gap: 12 },
       checkRow: { display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' },
-      fieldRow: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' },
-      modelOptions: { display: 'flex', flexDirection: 'column', gap: 8 },
+      checkbox: { margin: 0, accentColor: '#0969da', flex: '0 0 auto' },
+      optionLabel: { color: '#57606a', fontSize: 12, whiteSpace: 'nowrap' },
       optionsDisabled: { opacity: 0.55 },
       select: { padding: '3px 6px', border: '1px solid #d0d7de', borderRadius: 6, background: '#fff', fontSize: 13 },
-      modelRow: { border: '1px solid #d0d7de', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
+      modelRow: { border: '1px solid #d0d7de', borderRadius: 8, padding: '8px 10px', display: 'flex', flexDirection: 'column', gap: 6, minWidth: 0 },
+      modelLine: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 12px', minWidth: 0 },
+      modelVisibility: { display: 'inline-flex', alignItems: 'center', flex: '0 0 auto', cursor: 'pointer' },
+      modelName: { flex: '1 1 160px', minWidth: 0, fontSize: 13, lineHeight: 1.45, overflowWrap: 'anywhere' },
+      optionsRow: { display: 'flex', flexWrap: 'wrap', alignItems: 'center', gap: '6px 16px', minWidth: 0 },
+      effortGroup: { display: 'inline-flex', flexWrap: 'wrap', alignItems: 'center', gap: '4px 8px', minWidth: 0 },
+      defaultControl: { display: 'inline-flex', alignItems: 'center', gap: 6, whiteSpace: 'nowrap' },
+      runtimeSummary: { cursor: 'pointer', fontSize: 13, fontWeight: 600, color: '#1f2328' },
+      runtimeGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))', gap: '10px 14px' },
+      runtimeField: { display: 'flex', flexDirection: 'column', gap: 4, minWidth: 0 },
+      runtimeFieldHead: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+      runtimeFieldLabel: { fontSize: 12.5, fontWeight: 600, color: '#1f2328' },
+      runtimeInput: { width: '100%', boxSizing: 'border-box', padding: '4px 8px', border: '1px solid #d0d7de', borderRadius: 6, background: '#fff', fontSize: 13, color: '#1f2328' },
+      runtimeInputInvalid: { borderColor: '#cf222e' },
+      runtimeError: { color: '#cf222e', fontSize: 11.5, lineHeight: 1.4 },
       warning: { color: '#9a6700', fontSize: 12 },
       code: { margin: 0, padding: 10, borderRadius: 6, background: '#f6f8fa', border: '1px solid #d0d7de', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace' },
     }
@@ -544,20 +609,6 @@ window.__ModuleLoader__.load({
 .dbw-acc-job::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--dbw-accent); flex: none; }
 .dbw-acc-job.is-error { color: var(--dbw-error); }
 .dbw-acc-job.is-error::before { background: var(--dbw-error); }
-.dbw-acc-note {
-  display: flex; align-items: flex-start; gap: 8px;
-  padding: 10px 12px; border-radius: var(--dbw-radius-sm);
-  font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere;
-  color: var(--dbw-accent);
-  background: color-mix(in srgb, var(--dbw-accent) 7%, var(--dbw-surface));
-  border: 1px solid color-mix(in srgb, var(--dbw-accent) 16%, transparent);
-}
-.dbw-acc-note.is-error {
-  color: var(--dbw-error);
-  background: color-mix(in srgb, var(--dbw-error) 7%, var(--dbw-surface));
-  border-color: color-mix(in srgb, var(--dbw-error) 18%, transparent);
-}
-.dbw-acc-note svg { flex: none; margin-top: 2px; }
 .dbw-acc-pool { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .dbw-acc-pool-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 24px; padding: 0 2px; }
 .dbw-acc-pool-heading { display: flex; flex-direction: column; gap: 5px; min-width: min(100%, 300px); flex: 1 1 320px; }
@@ -794,11 +845,7 @@ window.__ModuleLoader__.load({
 
     const effortLabel = (t, id) => t(EFFORT_LABEL_KEYS[id] || id)
 
-    function Note({ note }) {
-      return note ? h('div', { role: note.ok ? 'status' : 'alert', style: note.ok ? styles.noteOk : styles.noteErr }, note.msg) : null
-    }
-
-    function AccountIcon({ name, size = 16, className }) {
+    function AccountIcon({ name, size = 16, className, style }) {
       const shapes = {
         user: [['circle', { cx: 12, cy: 8, r: 4 }], ['path', { d: 'M4 21a8 8 0 0 1 16 0' }]],
         web: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M3 12h18' }], ['path', { d: 'M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3Z' }]],
@@ -811,14 +858,13 @@ window.__ModuleLoader__.load({
       }
       return h('svg', {
         viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
-        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false', className: className || undefined,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false', className: className || undefined, style: style || undefined,
       }, (shapes[name] || shapes.user).map(([tag, attrs], index) => h(tag, { key: index, ...attrs })))
     }
 
-    function AccountTab({ t }) {
+    function AccountTab({ t, onNote }) {
       const [status, setStatus] = React.useState(null)
       const [busyKeys, setBusyKeys] = React.useState(() => new Set())
-      const [note, setNote] = React.useState(null)
       const [authJob, setAuthJob] = React.useState({ status: 'idle', error: '' })
       const [confirmRemove, setConfirmRemove] = React.useState('')
       const pollRef = React.useRef(null)
@@ -859,7 +905,7 @@ window.__ModuleLoader__.load({
         if (pollRef.current) { clearInterval(pollRef.current); pollRef.current = null }
       }
       React.useEffect(() => () => stopPolling(), [])
-      const say = (ok, msg) => setNote({ ok, msg })
+      const say = onNote
 
       const startBrowserLogin = () => {
         if (!beginBusy('browser-login')) return
@@ -1008,11 +1054,6 @@ window.__ModuleLoader__.load({
         else counts.available += 1
       }
       const autoSwitch = status.poolEnabled !== false
-      const accountNote = note
-        ? h('div', { role: note.ok ? 'status' : 'alert', className: 'dbw-acc-note' + (note.ok ? '' : ' is-error') },
-            h(AccountIcon, { name: note.ok ? 'check' : 'warning', size: 15 }),
-            h('span', null, note.msg))
-        : null
       const summaryItems = [
         { kind: 'available', count: counts.available, key: 'summaryAvailable' },
         { kind: 'attention', count: counts.attention, key: 'summaryAttention' },
@@ -1021,7 +1062,6 @@ window.__ModuleLoader__.load({
       ]
       return h('div', { className: 'dbw-acc-root' },
         h('style', { key: 'account-style' }, ACCOUNT_CSS),
-        accountNote,
         h('section', { className: 'dbw-acc-panel dbw-acc-login', 'aria-label': t('loginTitle') },
           h('div', { className: 'dbw-acc-panel-head' }, h('div', { className: 'dbw-acc-panel-title' }, t('loginTitle'))),
           h('p', { className: 'dbw-acc-panel-hint' }, t('loginHint')),
@@ -1217,13 +1257,12 @@ window.__ModuleLoader__.load({
       return { visible: next.visible, supportsImages: next.supportsImages, deepThink: next.deepThink === true, efforts: next.efforts, defaultEffort: next.defaultEffort }
     }
 
-    function ModelsTab({ t, refreshModelCatalog }) {
+    function ModelsTab({ t, refreshModelCatalog, onNote }) {
       const [data, setData] = React.useState(null)
       const [busy, setBusy] = React.useState('')
       const [pending, setPending] = React.useState({})
-      const [note, setNote] = React.useState(null)
       const [loadError, setLoadError] = React.useState('')
-      const say = (ok, msg) => setNote({ ok, msg })
+      const say = onNote
       const anyPending = Object.keys(pending).length > 0
       const notifyCatalog = (expected) => {
         if (typeof refreshModelCatalog !== 'function') return Promise.resolve(false)
@@ -1324,14 +1363,12 @@ window.__ModuleLoader__.load({
 
       if (!data) {
         return h('div', { style: styles.panel },
-          h(Note, { note }),
           loadError ? h('button', { type: 'button', style: styles.btn, onClick: loadModels }, t('refreshMenu')) : h('span', { style: styles.muted }, t('loading'))
         )
       }
       const models = Array.isArray(data.catalog) ? data.catalog : []
       const visibleCount = models.filter((m) => profileOf(m).visible).length
       return h('div', { style: styles.panel },
-        h(Note, { note }),
         h('div', { style: styles.row },
           h('strong', null, t('modelsSummary', { count: models.length, visible: visibleCount })),
           h('button', { type: 'button', style: styles.btn, disabled: busy !== '' || anyPending, onClick: refreshCatalog }, busy === 'refresh' ? t('refreshing') : t('refreshMenu'))
@@ -1362,47 +1399,56 @@ window.__ModuleLoader__.load({
           const rowBusy = busy !== '' || rowPending
           const lastVisible = current.visible && visibleCount <= 1
           const optionsDisabled = rowBusy || !current.visible
-          return h('div', { key: model.key, style: styles.modelRow, 'aria-busy': rowPending ? 'true' : undefined },
-            h('div', { style: styles.row },
-              h('strong', null, model.name),
-              model.rateText ? h('span', { style: styles.badge }, model.rateText) : null,
-              model.window > 0 ? h('span', { style: styles.muted }, t('modelWindow', { window: model.window })) : null
-            ),
-            h('div', { style: styles.muted }, t('modelKeyLabel', { key: model.key })),
-            h('div', { style: styles.fieldRow },
-              h('label', { style: styles.checkRow, title: lastVisible ? t('lastVisibleHint') : '' },
-                h('input', { type: 'checkbox', checked: current.visible, disabled: rowBusy || lastVisible, onChange: (ev) => savePreference(model, current, { visible: ev.target.checked }) }),
-                h('span', null, t('showInPicker'))
+          const hiddenTitle = !current.visible ? t('hiddenModelOptionsHint') : undefined
+          const optionTitle = (hint) => hiddenTitle ? hint + ' · ' + hiddenTitle : hint
+          const optionLabelStyle = optionsDisabled ? { ...styles.checkRow, ...styles.optionsDisabled } : styles.checkRow
+          const metadata = [t('modelKeyLabel', { key: model.key })]
+          if (model.rateText) metadata.push(String(model.rateText))
+          if (model.window > 0) metadata.push(t('modelWindow', { window: model.window }))
+          return h('div', { key: model.key, 'data-model-key': model.key, style: styles.modelRow, 'aria-busy': rowPending ? 'true' : undefined },
+            h('div', { style: styles.modelLine },
+              h('label', { style: styles.modelVisibility, title: lastVisible ? t('lastVisibleHint') : t('showInPicker') },
+                h('input', {
+                  type: 'checkbox', 'aria-label': t('showInPicker'), style: styles.checkbox,
+                  checked: current.visible, disabled: rowBusy || lastVisible,
+                  onChange: (ev) => savePreference(model, current, { visible: ev.target.checked }),
+                })
+              ),
+              h('strong', { style: styles.modelName, title: metadata.join(' · ') }, model.name),
+              h('label', { style: optionLabelStyle, title: optionTitle(t('imageDeclarationShort')) },
+                h('input', {
+                  type: 'checkbox', style: styles.checkbox, checked: current.supportsImages, disabled: optionsDisabled,
+                  onChange: (ev) => savePreference(model, current, { supportsImages: ev.target.checked }),
+                }),
+                h('span', null, t('supportsImages'))
+              ),
+              h('label', { style: optionLabelStyle, title: optionTitle(t('deepThinkHint')) },
+                h('input', {
+                  type: 'checkbox', style: styles.checkbox, checked: current.deepThink === true, disabled: optionsDisabled,
+                  onChange: (ev) => savePreference(model, current, { deepThink: ev.target.checked }),
+                }),
+                h('span', null, t('deepThink'))
               )
             ),
-            !current.visible ? h('div', { role: 'note', style: styles.muted }, t('hiddenModelOptionsHint')) : null,
-            h('div', { role: 'group', 'aria-label': model.name, 'aria-disabled': optionsDisabled ? 'true' : undefined, style: optionsDisabled ? { ...styles.modelOptions, ...styles.optionsDisabled } : styles.modelOptions },
-              h('div', { style: styles.fieldRow },
-                h('label', { style: styles.checkRow, title: t('imageDeclarationShort') },
-                  h('input', { type: 'checkbox', checked: current.supportsImages, disabled: optionsDisabled, onChange: (ev) => savePreference(model, current, { supportsImages: ev.target.checked }) }),
-                  h('span', null, t('supportsImages')),
-                  h('span', { style: styles.badge }, t('declarationOnly'))
-                ),
-                h('label', { style: styles.checkRow, title: t('deepThinkHint') },
-                  h('input', { type: 'checkbox', checked: current.deepThink === true, disabled: optionsDisabled, onChange: (ev) => savePreference(model, current, { deepThink: ev.target.checked }) }),
-                  h('span', null, t('deepThink'))
-                )
-              ),
-              h('div', { style: styles.fieldRow },
-                h('span', { style: styles.muted }, t('allowedEfforts')),
+            h('div', {
+              role: 'group', 'aria-label': model.name, 'aria-disabled': optionsDisabled ? 'true' : undefined, title: hiddenTitle,
+              style: optionsDisabled ? { ...styles.optionsRow, ...styles.optionsDisabled } : styles.optionsRow,
+            },
+              h('div', { role: 'group', 'aria-label': t('allowedEfforts'), style: styles.effortGroup },
+                h('span', { style: styles.optionLabel }, t('allowedEfforts')),
                 (model.levels || []).map((level) => {
                   const checked = current.efforts.includes(level)
                   const lastEffort = checked && current.efforts.length <= 1
                   return h('label', { key: level, style: styles.checkRow, title: lastEffort ? t('lastEffortHint') : '' },
-                    h('input', { type: 'checkbox', checked, disabled: optionsDisabled || lastEffort, onChange: (ev) => toggleEffort(model, current, level, ev.target.checked) }),
+                    h('input', { type: 'checkbox', style: styles.checkbox, checked, disabled: optionsDisabled || lastEffort, onChange: (ev) => toggleEffort(model, current, level, ev.target.checked) }),
                     h('span', null, effortLabel(t, level))
                   )
-                }),
-                h('label', { style: styles.checkRow },
-                  h('span', { style: styles.muted }, t('defaultEffort')),
-                  h('select', { style: styles.select, disabled: optionsDisabled, value: current.defaultEffort, onChange: (ev) => savePreference(model, current, { defaultEffort: ev.target.value }) },
-                    current.efforts.map((level) => h('option', { key: level, value: level }, effortLabel(t, level)))
-                  )
+                })
+              ),
+              h('label', { style: styles.defaultControl },
+                h('span', { style: styles.optionLabel }, t('defaultEffort')),
+                h('select', { style: styles.select, disabled: optionsDisabled, value: current.defaultEffort, onChange: (ev) => savePreference(model, current, { defaultEffort: ev.target.value }) },
+                  current.efforts.map((level) => h('option', { key: level, value: level }, effortLabel(t, level)))
                 )
               )
             )
@@ -1411,12 +1457,104 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function CapabilitiesTab({ t }) {
+    function RuntimeConfigForm({ t, config, disabled, saving, say, onSave }) {
+      const readDraft = (source) => {
+        const draft = {}
+        for (const field of RUNTIME_CONFIG_FIELDS) {
+          const value = source ? source[field.key] : undefined
+          draft[field.key] = value === undefined || value === null ? '' : String(value)
+        }
+        return draft
+      }
+      const [draft, setDraft] = React.useState(() => readDraft(config))
+      const [errors, setErrors] = React.useState({})
+      const dirtyRef = React.useRef(false)
+
+      React.useEffect(() => {
+        if (!dirtyRef.current) setDraft(readDraft(config))
+      }, [config?.maxConcurrent, config?.minIntervalMs, config?.jitterMs, config?.idleTimeoutSeconds, config?.requestTimeoutSeconds])
+
+      const update = (key, value) => {
+        dirtyRef.current = true
+        setDraft((prev) => ({ ...prev, [key]: value }))
+        if (errors[key]) {
+          const next = { ...errors }
+          delete next[key]
+          setErrors(next)
+        }
+      }
+
+      const submit = (ev) => {
+        if (ev?.preventDefault) ev.preventDefault()
+        if (disabled) return
+        const values = {}
+        const nextErrors = {}
+        let firstError = ''
+        for (const field of RUNTIME_CONFIG_FIELDS) {
+          const raw = String(draft[field.key] ?? '').trim()
+          const value = Number(raw)
+          const label = t(field.labelKey)
+          let message = ''
+          if (raw === '' || !Number.isFinite(value) || !Number.isInteger(value)) {
+            message = t('runtimeInteger', { field: label })
+          } else if (value < field.min || value > field.max) {
+            message = t('runtimeRange', { field: label, min: field.min, max: field.max })
+          }
+          if (message) {
+            nextErrors[field.key] = message
+            if (!firstError) firstError = message
+          } else {
+            values[field.key] = value
+          }
+        }
+        setErrors(nextErrors)
+        if (firstError) {
+          say(false, firstError)
+          return
+        }
+        Promise.resolve(onSave(values)).then((result) => {
+          if (!result || !result.ok) return
+          dirtyRef.current = false
+          setDraft(readDraft(result.config || values))
+        })
+      }
+
+      return h('details', { style: styles.card, 'data-runtime-form': 'true' },
+        h('summary', { style: styles.runtimeSummary }, t('runtimeTitle')),
+        h('p', { style: { ...styles.muted, margin: 0 } }, t('runtimeHint')),
+        h('div', { role: 'note', style: styles.warning }, '⚠ ' + t('runtimeRiskHint')),
+        h('form', { onSubmit: submit, noValidate: true, style: { display: 'flex', flexDirection: 'column', gap: 10 } },
+          h('div', { style: styles.runtimeGrid },
+            RUNTIME_CONFIG_FIELDS.map((field) => {
+              const error = errors[field.key]
+              return h('label', { key: field.key, style: styles.runtimeField },
+                h('span', { style: styles.runtimeFieldHead },
+                  h('span', { style: styles.runtimeFieldLabel }, t(field.labelKey)),
+                  field.unitKey ? h('span', { style: styles.muted }, t(field.unitKey)) : null
+                ),
+                h('input', {
+                  type: 'number', 'data-runtime-key': field.key, 'aria-label': t(field.labelKey),
+                  'aria-invalid': error ? 'true' : undefined, min: field.min, max: field.max, step: 1,
+                  value: draft[field.key] ?? '', disabled, style: error ? { ...styles.runtimeInput, ...styles.runtimeInputInvalid } : styles.runtimeInput,
+                  onChange: (ev) => update(field.key, ev.target.value),
+                }),
+                h('span', { style: styles.muted }, t(field.hintKey)),
+                error ? h('span', { role: 'alert', style: styles.runtimeError }, error) : null
+              )
+            })
+          ),
+          h('div', { style: styles.row },
+            h('button', { type: 'submit', style: styles.btnPrimary, disabled }, saving ? t('runtimeSaving') : t('runtimeSave'))
+          )
+        )
+      )
+    }
+
+    function CapabilitiesTab({ t, onNote }) {
       const [status, setStatus] = React.useState(null)
       const [version, setVersion] = React.useState(null)
       const [busy, setBusy] = React.useState('')
-      const [note, setNote] = React.useState(null)
-      const say = (ok, msg) => setNote({ ok, msg })
+      const say = onNote
       const refresh = React.useCallback(() => {
         request('/status', t).then(setStatus)
       }, [])
@@ -1435,6 +1573,25 @@ window.__ModuleLoader__.load({
       }
       if (!status) return h('div', { style: styles.panel }, t('loading'))
       const cfg = status.config || {}
+      const saveRuntime = (values) => {
+        if (busy !== '') return Promise.resolve({ ok: false })
+        setBusy('runtime')
+        say(true, t('runtimeSaving'))
+        return request('/settings', t, 'POST', values).then((res) => {
+          setBusy('')
+          if (!res || res.ok === false) {
+            const error = String((res && res.error) || t('operationFailed'))
+            say(false, error)
+            return { ok: false, error }
+          }
+          const saved = res.config && typeof res.config === 'object' && !Array.isArray(res.config) ? res.config : values
+          const effective = { ...cfg, ...saved }
+          setStatus((prev) => prev ? { ...prev, config: { ...(prev.config || {}), ...effective } } : prev)
+          say(true, t('runtimeSaved'))
+          refresh()
+          return { ok: true, config: effective }
+        })
+      }
       const definitions = [
         { key: 'autoRelayFallback', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.autoRelayFallback !== false },
         { key: 'estimateUsage', title: 'capabilityEstimate', hint: 'capabilityEstimateHint', checked: cfg.estimateUsage !== false },
@@ -1448,7 +1605,6 @@ window.__ModuleLoader__.load({
         'model.preferences': 'capModelPrefs', diagnostics: 'capDiagnostics', 'sdk.info': 'capSdk',
       }
       return h('div', { style: styles.panel },
-        h(Note, { note }),
         definitions.map((def) => h('div', { key: def.key, style: styles.card },
           h('label', { style: styles.checkRow },
             h('input', { type: 'checkbox', checked: def.checked, disabled: busy !== '', onChange: (ev) => toggle(def.key, ev.target.checked) }),
@@ -1456,6 +1612,7 @@ window.__ModuleLoader__.load({
           ),
           h('div', { style: styles.muted }, t(def.hint))
         )),
+        h(RuntimeConfigForm, { t, config: cfg, disabled: busy !== '', saving: busy === 'runtime', say, onSave: saveRuntime }),
         h('div', { style: styles.card },
           h('strong', null, t('capabilitiesImplemented')),
           h('ul', { style: { margin: 0, paddingLeft: 18 } },
@@ -1466,11 +1623,10 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function DiagnosticsTab({ t }) {
+    function DiagnosticsTab({ t, onNote }) {
       const [data, setData] = React.useState(null)
       const [busy, setBusy] = React.useState('')
-      const [note, setNote] = React.useState(null)
-      const say = (ok, msg) => setNote({ ok, msg })
+      const say = onNote
       const load = React.useCallback(() => {
         request('/diagnostics', t).then((res) => {
           if (!res || res.ok === false) { say(false, String((res && res.error) || t('operationFailed'))); return }
@@ -1480,7 +1636,7 @@ window.__ModuleLoader__.load({
       React.useEffect(() => { load() }, [load])
 
       const refresh = () => {
-        setBusy('refresh'); setNote(null)
+        setBusy('refresh'); onNote(null)
         request('/diagnostics', t).then((res) => {
           setBusy('')
           if (!res || res.ok === false) { say(false, String((res && res.error) || t('operationFailed'))); return }
@@ -1508,7 +1664,7 @@ window.__ModuleLoader__.load({
         return t(labelKey) + ': ' + t('diagReadingMissing')
       }
 
-      if (!data) return h('div', { style: styles.panel }, h(Note, { note }), h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: refresh }, t('diagRefresh')))
+      if (!data) return h('div', { style: styles.panel }, h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: refresh }, t('diagRefresh')))
       const cfg = data.config || {}
       const channel = data.channel || {}
       const relay = data.relay || {}
@@ -1516,7 +1672,6 @@ window.__ModuleLoader__.load({
       const identity = data.identity || {}
       const lastTurn = data.lastTurn
       return h('div', { style: styles.panel },
-        h(Note, { note }),
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('diagProviderLine', {
             provider: data.provider || '-', version: data.version || '-', registered: data.registered ? t('diagRegisteredYes') : t('diagRegisteredNo'),
@@ -1563,16 +1718,21 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function SdkTab({ t }) {
+    function SdkTab({ t, onNote }) {
       const [version, setVersion] = React.useState(null)
       const [error, setError] = React.useState('')
       React.useEffect(() => {
         request('/version', t).then((res) => {
-          if (!res || res.ok === false) { setError(String((res && res.error) || t('operationFailed'))); return }
+          if (!res || res.ok === false) {
+            const message = String((res && res.error) || t('operationFailed'))
+            setError(message)
+            onNote(false, message)
+            return
+          }
           setVersion(res)
         })
       }, [])
-      if (!version) return h('div', { style: styles.panel }, error ? h('div', { role: 'alert', style: styles.noteErr }, error) : t('loading'))
+      if (!version) return h('div', { style: styles.panel }, error ? null : t('loading'))
       const capabilities = Array.isArray(version.capabilities) ? version.capabilities : []
       const routes = [
         'GET       /plugins/dsh-connect-doubaowork/status',
@@ -1624,7 +1784,20 @@ window.__ModuleLoader__.load({
     function SettingsSection({ t: rawT, refreshModelCatalog }) {
       const t = translate(rawT)
       const [activeTab, setActiveTab] = React.useState('account')
+      const [feedback, setFeedback] = React.useState(null)
       const safeTab = TAB_IDS.includes(activeTab) ? activeTab : 'account'
+      const activeTabRef = React.useRef(safeTab)
+      activeTabRef.current = safeTab
+      const selectTab = (next) => {
+        if (next === safeTab) return
+        activeTabRef.current = next
+        setActiveTab(next)
+        setFeedback(null)
+      }
+      const onNote = (ok, msg) => {
+        if (activeTabRef.current !== safeTab) return
+        setFeedback(ok == null ? null : { ok, msg })
+      }
       const onTabKeyDown = (ev, index) => {
         let next
         if (ev.key === 'ArrowRight') next = (index + 1) % TAB_IDS.length
@@ -1633,13 +1806,23 @@ window.__ModuleLoader__.load({
         else if (ev.key === 'End') next = TAB_IDS.length - 1
         if (next === undefined) return
         ev.preventDefault()
-        setActiveTab(TAB_IDS[next])
+        selectTab(TAB_IDS[next])
         const siblings = ev.currentTarget && ev.currentTarget.parentElement ? ev.currentTarget.parentElement.children : null
         if (siblings && siblings[next] && typeof siblings[next].focus === 'function') siblings[next].focus()
       }
       const ActivePanel = TAB_COMPONENTS[safeTab]
+      const feedbackFailed = Boolean(feedback && !feedback.ok)
+      const feedbackMessage = feedback ? h('div', {
+        style: { ...styles.feedback, ...(feedbackFailed ? styles.feedbackErr : styles.feedbackOk) },
+      }, h(AccountIcon, { name: feedbackFailed ? 'warning' : 'check', size: 14, style: { flex: 'none', marginTop: 2 } }), h('span', null, feedback.msg)) : null
       return h('div', { style: styles.wrap },
-        h('div', { style: styles.row }, h('strong', null, t('title'))),
+        h('div', { style: styles.settingsHeader },
+          h('strong', { style: styles.title }, t('title')),
+          h('div', {
+            role: feedbackFailed ? 'alert' : 'status', 'aria-live': feedbackFailed ? 'assertive' : 'polite', 'aria-atomic': 'true',
+            'data-feedback': feedback ? (feedbackFailed ? 'error' : 'success') : 'empty', style: styles.feedbackSlot,
+          }, feedbackMessage)
+        ),
         h('div', { role: 'tablist', 'aria-label': t('tabsAria'), style: styles.tabs },
           TAB_IDS.map((id, index) => h('button', {
             key: id,
@@ -1650,12 +1833,12 @@ window.__ModuleLoader__.load({
             'aria-controls': 'dw-tabpanel-' + id,
             tabIndex: safeTab === id ? 0 : -1,
             style: safeTab === id ? styles.tabActive : styles.tab,
-            onClick: () => setActiveTab(id),
+            onClick: () => selectTab(id),
             onKeyDown: (ev) => onTabKeyDown(ev, index),
           }, t(TAB_LABEL_KEYS[id])))
         ),
         h('div', { role: 'tabpanel', id: 'dw-tabpanel-' + safeTab, 'aria-labelledby': 'dw-tab-' + safeTab, style: styles.panel },
-          h(ActivePanel, { t, refreshModelCatalog })
+          h(ActivePanel, { t, refreshModelCatalog, onNote })
         )
       )
     }
