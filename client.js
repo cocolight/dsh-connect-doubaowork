@@ -13,6 +13,7 @@ window.__ModuleLoader__.load({
     const h = React.createElement
     const API = '/plugins/dsh-connect-doubaowork'
     const LOCALE_NS = 'dsh-connect-doubaowork'
+    const PROVIDER = 'doubaowork-v2'
     const EFFORT_LABEL_KEYS = { low: 'effortLow', medium: 'effortMedium', high: 'effortHigh', xhigh: 'effortXhigh', max: 'effortMax' }
 
     const zh = {
@@ -47,6 +48,7 @@ window.__ModuleLoader__.load({
       removed: '已移除账号',
       processing: '处理中…',
       done: '已完成',
+      catalogSyncFailed: '模型设置已保存，但对话模型列表尚未同步；请重试或重启 DSH。',
       operationFailed: '操作失败',
       loading: '加载中…',
       on: '开',
@@ -182,6 +184,7 @@ window.__ModuleLoader__.load({
       removed: 'Account removed',
       processing: 'Working…',
       done: 'Done',
+      catalogSyncFailed: 'Model settings were saved, but the chat model list has not synced yet. Retry or restart DSH.',
       operationFailed: 'Operation failed',
       loading: 'Loading…',
       on: 'On',
@@ -463,12 +466,33 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function ModelsTab({ t }) {
+    function normalizePreference(model, current, patch) {
+      const next = { ...current, ...patch }
+      next.efforts = (model.levels || []).filter((level) => next.efforts.includes(level))
+      if (!next.defaultEffort || !next.efforts.includes(next.defaultEffort)) {
+        next.defaultEffort = (model.defaultEffort && next.efforts.includes(model.defaultEffort)) ? model.defaultEffort : next.efforts[0]
+      }
+      return { visible: next.visible, supportsImages: next.supportsImages, efforts: next.efforts, defaultEffort: next.defaultEffort }
+    }
+
+    function ModelsTab({ t, refreshModelCatalog }) {
       const [data, setData] = React.useState(null)
       const [busy, setBusy] = React.useState('')
+      const [pending, setPending] = React.useState({})
       const [note, setNote] = React.useState(null)
       const [loadError, setLoadError] = React.useState('')
       const say = (ok, msg) => setNote({ ok, msg })
+      const anyPending = Object.keys(pending).length > 0
+      const notifyCatalog = (expected) => {
+        if (typeof refreshModelCatalog !== 'function') return Promise.resolve(false)
+        return Promise.resolve()
+          .then(() => refreshModelCatalog(expected))
+          .then((ok) => ok !== false, () => false)
+          .then((ok) => {
+            if (!ok) say(false, t('catalogSyncFailed'))
+            return ok
+          })
+      }
       const loadModels = React.useCallback(() => {
         setLoadError('')
         request('/models', t).then((res) => {
@@ -480,27 +504,32 @@ window.__ModuleLoader__.load({
         })
       }, [])
       React.useEffect(() => { loadModels() }, [loadModels])
+      React.useEffect(() => { void notifyCatalog() }, [])
 
       const refreshCatalog = () => {
+        if (busy !== '' || anyPending) return
         setBusy('refresh'); say(true, t('processing'))
+        const synced = notifyCatalog()
         request('/readings/menu', t, 'POST', { force: true }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
-            else { setData(view); say(true, t('done')) }
+            else { setData(view); synced.then((ok) => { if (ok) say(true, t('done')) }) }
           })
         })
       }
 
       const saveGlobalDefault = (next) => {
+        if (busy !== '' || anyPending) return
         setBusy('global')
+        const synced = notifyCatalog()
         request('/settings', t, 'POST', { defaultEffort: next }).then((res) => {
           if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('operationFailed'))); return }
           request('/models', t).then((view) => {
             setBusy('')
             if (view && view.ok === false) say(false, String(view.error || t('operationFailed')))
-            else { setData(view); say(true, t('done')) }
+            else { setData(view); synced.then((ok) => { if (ok) say(true, t('done')) }) }
           })
         })
       }
@@ -512,15 +541,28 @@ window.__ModuleLoader__.load({
       }
 
       const savePreference = (model, current, patch) => {
-        const next = { ...current, ...patch }
-        next.efforts = (model.levels || []).filter((level) => next.efforts.includes(level))
-        if (!next.defaultEffort || !next.efforts.includes(next.defaultEffort)) next.defaultEffort = (model.defaultEffort && next.efforts.includes(model.defaultEffort)) ? model.defaultEffort : next.efforts[0]
-        const preference = { visible: next.visible, supportsImages: next.supportsImages, efforts: next.efforts, defaultEffort: next.defaultEffort }
-        setBusy('pref:' + model.key)
+        const key = model.key
+        if (busy !== '' || pending[key]) return
+        const previous = current
+        const preference = normalizePreference(model, current, patch)
+        setPending((prev) => ({ ...prev, [key]: true }))
+        setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: { key, ...preference } } } : prev)
         request('/model-preferences', t, 'POST', { key: model.key, preference }).then((res) => {
-          setBusy('')
-          if (!res || res.ok === false) { say(false, String((res && res.error) || t('operationFailed'))); return }
-          setData(res); say(true, t('done'))
+          setPending((prev) => {
+            if (!(key in prev)) return prev
+            const rest = { ...prev }
+            delete rest[key]
+            return rest
+          })
+          const saved = res && res.ok !== false && res.effective ? res.effective[key] : null
+          if (!saved) {
+            setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: previous } } : prev)
+            say(false, String((res && res.error) || t('operationFailed')))
+            return
+          }
+          setData((prev) => prev ? { ...prev, effective: { ...(prev.effective || {}), [key]: saved } } : prev)
+          say(true, t('done'))
+          void notifyCatalog({ key: saved.key || key, visible: saved.visible })
         })
       }
 
@@ -550,7 +592,7 @@ window.__ModuleLoader__.load({
         h(Note, { note }),
         h('div', { style: styles.row },
           h('strong', null, t('modelsSummary', { count: models.length, visible: visibleCount })),
-          h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: refreshCatalog }, busy === 'refresh' ? t('refreshing') : t('refreshMenu'))
+          h('button', { type: 'button', style: styles.btn, disabled: busy !== '' || anyPending, onClick: refreshCatalog }, busy === 'refresh' ? t('refreshing') : t('refreshMenu'))
         ),
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('upstreamLevelsHint')),
@@ -561,7 +603,7 @@ window.__ModuleLoader__.load({
         h('div', { style: styles.card },
           h('label', { style: styles.row },
             h('strong', null, t('globalDefaultEffort')),
-            h('select', { style: styles.select, disabled: busy !== '', value: data.globalDefaultEffort || 'medium', onChange: (ev) => saveGlobalDefault(ev.target.value) },
+            h('select', { style: styles.select, disabled: busy !== '' || anyPending, value: data.globalDefaultEffort || 'medium', onChange: (ev) => saveGlobalDefault(ev.target.value) },
               h('option', { value: 'low' }, effortLabel(t, 'low')),
               h('option', { value: 'medium' }, effortLabel(t, 'medium')),
               h('option', { value: 'high' }, effortLabel(t, 'high')),
@@ -573,9 +615,10 @@ window.__ModuleLoader__.load({
         ),
         models.map((model) => {
           const current = profileOf(model)
-          const rowBusy = busy !== ''
+          const rowPending = Boolean(pending[model.key])
+          const rowBusy = busy !== '' || rowPending
           const lastVisible = current.visible && visibleCount <= 1
-          return h('div', { key: model.key, style: styles.modelRow },
+          return h('div', { key: model.key, style: styles.modelRow, 'aria-busy': rowPending ? 'true' : undefined },
             h('div', { style: styles.row },
               h('strong', null, model.name),
               model.rateText ? h('span', { style: styles.badge }, model.rateText) : null,
@@ -826,7 +869,7 @@ window.__ModuleLoader__.load({
     const TAB_LABEL_KEYS = { account: 'tabAccount', models: 'tabModels', capabilities: 'tabCapabilities', diagnostics: 'tabDiagnostics', sdk: 'tabSdk' }
     const TAB_COMPONENTS = { account: AccountTab, models: ModelsTab, capabilities: CapabilitiesTab, diagnostics: DiagnosticsTab, sdk: SdkTab }
 
-    function SettingsSection({ t: rawT }) {
+    function SettingsSection({ t: rawT, refreshModelCatalog }) {
       const t = translate(rawT)
       const [activeTab, setActiveTab] = React.useState('account')
       const safeTab = TAB_IDS.includes(activeTab) ? activeTab : 'account'
@@ -860,16 +903,43 @@ window.__ModuleLoader__.load({
           }, t(TAB_LABEL_KEYS[id])))
         ),
         h('div', { role: 'tabpanel', id: 'dw-tabpanel-' + safeTab, 'aria-labelledby': 'dw-tab-' + safeTab, style: styles.panel },
-          h(ActivePanel, { t })
+          h(ActivePanel, { t, refreshModelCatalog })
         )
       )
     }
 
     return {
       name: 'dsh-connect-doubaowork-client',
-      inject: ['slots', 'locale'],
+      inject: ['slots', 'locale', 'modelDirectories'],
       apply(ctx) {
         const disposers = []
+        const directories = ctx.modelDirectories
+        const delay = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+        const catalogContains = (key) => {
+          const snapshot = directories && directories.catalogState && typeof directories.catalogState.getSnapshot === 'function'
+            ? directories.catalogState.getSnapshot()
+            : null
+          if (!snapshot || snapshot.status !== 'ready' || !snapshot.value) return null
+          const group = (snapshot.value.groups || []).find((entry) => entry.id === PROVIDER)
+          return Boolean(group && group.models && group.models.some((model) => model.id === key))
+        }
+        const refreshModelCatalog = async (expected) => {
+          if (!directories || typeof directories.refreshCatalog !== 'function') return false
+          for (let attempt = 0; attempt < 3; attempt += 1) {
+            let refreshed = false
+            try {
+              await directories.refreshCatalog()
+              refreshed = true
+            } catch { /* retry below; Host events remain an additional refresh path */ }
+            if (refreshed) {
+              const contains = catalogContains(expected && expected.key)
+              if (!expected && contains !== null) return true
+              if (expected && contains !== null && contains === Boolean(expected.visible)) return true
+            }
+            if (attempt < 2) await delay(40 * (attempt + 1))
+          }
+          return false
+        }
         if (typeof ctx.locale?.register === 'function') {
           disposers.push(ctx.locale.register(LOCALE_NS, { zh, en }))
         }
@@ -881,7 +951,7 @@ window.__ModuleLoader__.load({
           order: 37,
           label: () => t('title'),
           locale: LOCALE_NS,
-          inject: () => ({ t: rawT }),
+          inject: () => ({ t: rawT, refreshModelCatalog }),
         }, SettingsSection)
         if (typeof ctx.slots.inject === 'function') disposers.push(ctx.slots.inject('settings.section', register))
         else disposers.push(register())

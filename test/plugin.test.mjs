@@ -51,6 +51,57 @@ test('plugin apply registers adapter on llm and exposes routes', () => {
   assert.equal(disposed, true)
 })
 
+function makeLifecycleHarness(initialRoutes = []) {
+  const routes = new Map(initialRoutes)
+  const effects = []
+  const server = {
+    register(route) {
+      if (routes.has(route.path)) throw new Error(`webserver: duplicate exact route "${route.path}"`)
+      routes.set(route.path, route)
+      return () => { routes.delete(route.path) }
+    },
+  }
+  const makeContext = () => ({
+    effect(fn) { effects.push(fn()); return () => {} },
+    llm: { registerAdapter() { return () => {} } },
+    webServer: server,
+  })
+  return { routes, effects, makeContext }
+}
+
+test('plugin releases owned routes on dispose and can be enabled again without duplicate routes', () => {
+  const harness = makeLifecycleHarness()
+  try {
+    apply(harness.makeContext(), {})
+    const count = harness.routes.size
+    assert.ok(count >= 18, 'all exact routes should be registered')
+    assert.equal(harness.routes.has(API_PREFIX + '/panel'), true)
+    for (const dispose of harness.effects.splice(0)) dispose?.()
+    assert.equal(harness.routes.size, 0, 'dispose must release every route owned by the plugin')
+
+    apply(harness.makeContext(), {})
+    assert.equal(harness.routes.size, count, 're-enabling on the same web server must succeed with the same route set')
+    assert.equal(harness.routes.has(API_PREFIX + '/panel'), true)
+    for (const dispose of harness.effects.splice(0)) dispose?.()
+    assert.equal(harness.routes.size, 0, 'repeated dispose must be safe and leave no routes')
+  } finally {
+    for (const dispose of harness.effects) dispose?.()
+  }
+})
+
+test('plugin rolls back partially registered routes when one route collides with a foreign owner', () => {
+  const occupied = API_PREFIX + '/models'
+  const foreign = { kind: 'exact', path: occupied, auth: 'required', handler() {} }
+  const harness = makeLifecycleHarness([[occupied, foreign]])
+  try {
+    assert.throws(() => apply(harness.makeContext(), {}), /duplicate exact route/)
+    assert.deepEqual([...harness.routes.keys()], [occupied], 'only the foreign route should remain')
+    assert.equal(harness.routes.get(occupied), foreign)
+  } finally {
+    for (const dispose of harness.effects) dispose?.()
+  }
+})
+
 test('relayAvailability reports missing browser/cookies cleanly', () => {
   const st = relayAvailability({ profileDir: '/nonexistent-profile-dir', browserExecutable: '' })
   assert.equal(st.available, false)

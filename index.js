@@ -45,10 +45,18 @@ export function apply(ctx, rawConfig = {}) {
   const publicJob = (job) => ({ status: job.status, accountId: job.accountId, error: job.error, startedAt: job.startedAt })
   let stopped = false
   let refreshTimer
+  const routeDisposers = []
+  const disposeRoutes = () => {
+    while (routeDisposers.length) {
+      const dispose = routeDisposers.pop()
+      try { dispose?.() } catch { /* route may already be gone after a host reset */ }
+    }
+  }
   if (typeof ctx?.effect === 'function') {
     ctx.effect(() => () => {
       stopped = true
       if (refreshTimer) clearTimeout(refreshTimer)
+      disposeRoutes()
       channel.dispose()
     }, 'dsh-connect-doubaowork: resources')
   }
@@ -83,12 +91,18 @@ export function apply(ctx, rawConfig = {}) {
 
   const register = (path, handler) => {
     if (!ctx?.webServer?.register) return
-    ctx.webServer.register({
-      kind: 'exact', path: `${API_PREFIX}${path}`, auth: 'required',
-      handler: async (req, res) => {
-        try { await handler(req, res) } catch (err) { json(res, 500, { ok: false, error: err?.message ?? String(err) }) }
-      },
-    })
+    try {
+      const dispose = ctx.webServer.register({
+        kind: 'exact', path: `${API_PREFIX}${path}`, auth: 'required',
+        handler: async (req, res) => {
+          try { await handler(req, res) } catch (err) { json(res, 500, { ok: false, error: err?.message ?? String(err) }) }
+        },
+      })
+      if (typeof dispose === 'function') routeDisposers.push(dispose)
+    } catch (err) {
+      disposeRoutes()
+      throw err
+    }
   }
 
   // --- Settings panel UI (self-contained HTML) ---
