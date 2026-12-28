@@ -274,6 +274,9 @@ function makeFixtures() {
     pool: [
       {
         id: 'abcd1234ef567890', source: 'web', disabled: false, cooldown: null, active: true,
+        inPool: true, eligible: true, poolEnabled: true,
+        status: { code: 'active', reasonCode: '' },
+        login: { state: 'valid', reasonCode: '', expiresAt: 1799389430754, proactive: true, browserBacked: true, lastVerifiedAt: 1700000000000, lastRenewedAt: 1700000000000 },
         readings: {
           quota: { value: { remainingAmount: 6705, totalAmount: null, windows: [{ name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: 1799389430754 }], fetchedAt: 1700000000000 }, error: '', at: 1700000000000, errorAt: 0 },
           points: { value: { available: true, count: 4, pointsCount: 0, connectorsCount: 4, status: 'complete' }, error: '', at: 1700000000000, errorAt: 0 },
@@ -281,6 +284,9 @@ function makeFixtures() {
       },
       {
         id: '0123456789abcdef', source: 'desktop', disabled: true, cooldown: null, active: false,
+        inPool: true, eligible: false,
+        status: { code: 'disabled', reasonCode: '' },
+        login: { state: 'valid', reasonCode: '', expiresAt: null, proactive: false, browserBacked: false },
         readings: {
           quota: { value: { remainingAmount: 2100, totalAmount: 2100, windows: [{ name: '每日额度', total: 2100, used: 0, remaining: 2100, percent: 0, endTime: 1799389430754 }], fetchedAt: 1700000001000 }, error: '', at: 1700000001000, errorAt: 0 },
           points: { value: { available: true, count: 7, pointsCount: 3, connectorsCount: 4, status: 'complete' }, error: '点数读取暂时失败', at: 1700000001000, errorAt: 1700000002000 },
@@ -288,6 +294,9 @@ function makeFixtures() {
       },
       {
         id: 'fedcba9876543210', source: 'web', disabled: false, cooldown: null, active: false,
+        inPool: true, eligible: true,
+        status: { code: 'standby', reasonCode: '' },
+        login: { state: 'valid', reasonCode: '', expiresAt: null, proactive: false, browserBacked: false },
         readings: {
           quota: { value: { remainingAmount: null, totalAmount: null, windows: [], fetchedAt: 1700000003000 }, error: '', at: 1700000003000, errorAt: 0 },
           points: { value: { available: false, count: 0 }, error: '', at: 1700000003000, errorAt: 0 },
@@ -295,10 +304,16 @@ function makeFixtures() {
       },
       {
         id: '0011223344556677', source: 'desktop', disabled: false, cooldown: null, active: false,
+        inPool: true, eligible: true,
+        status: { code: 'standby', reasonCode: '' },
+        login: { state: 'valid', reasonCode: '', expiresAt: null, proactive: false, browserBacked: false },
         readings: { quota: null, points: { value: null, error: '点数接口返回 HTTP 429', at: 0, errorAt: 1700000004000 } },
       },
       {
         id: '8899aabbccddeeff', source: 'web', disabled: false, cooldown: null, active: false,
+        inPool: true, eligible: true,
+        status: { code: 'standby', reasonCode: '' },
+        login: { state: 'valid', reasonCode: '', expiresAt: null, proactive: false, browserBacked: false },
         readings: {
           quota: { value: { remainingAmount: null, totalAmount: null, windows: [{ name: '每日赠送', total: null, used: null, remaining: 850, percent: null, endTime: null }], fetchedAt: 1700000005000 }, error: '', at: 1700000005000, errorAt: 0 },
           points: { value: { available: true, count: 4, pointsCount: null, connectorsCount: 4, points: [], connectors: [{}, {}, {}, {}], status: 'complete' }, error: '', at: 1700000005000, errorAt: 0 },
@@ -465,11 +480,11 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
 test('settings page exposes five localized tabs and keeps account functions under Account', async () => {
   for (const [localeId, labels, expected] of [
     ['zh', ['账号', '模型', '能力', '诊断', 'SDK'], {
-      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '剩余额度：6,705', current: '当前账号',
+      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '剩余额度', current: '默认账号',
       models: '支持图片', diagnostics: '上一轮请求', sdk: 'CLI 命令', imageNotice: '仅向宿主声明模型能力',
     }],
     ['en', ['Account', 'Models', 'Capabilities', 'Diagnostics', 'SDK'], {
-      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Remaining quota: 6,705', current: 'Current account',
+      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Remaining quota', current: 'Default account',
       models: 'Allow image attachments', diagnostics: 'Last request', sdk: 'CLI commands', imageNotice: 'only declares model capability',
     }],
   ]) {
@@ -487,8 +502,12 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.ok(text.includes(expected.browser))
       assert.ok(text.includes(expected.pool))
       assert.ok(text.includes(expected.quota))
+      assert.ok(text.includes('6,705'))
       assert.ok(text.includes(expected.current))
-      assert.equal(findHost(tree, (node) => node.tag === 'input' && node.props.type === 'checkbox').length, 0, 'Account must not render the retired capsule toggle')
+      const accountSwitches = findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')
+      assert.equal(accountSwitches.length, 1, 'Account renders only the pool auto-switch control')
+      assert.equal(accountSwitches[0].props['aria-checked'], 'true')
+      assert.equal(text.includes(localeId === 'zh' ? '自动切换' : 'Auto switch'), true)
       assert.equal(text.includes(localeId === 'zh' ? '积分胶囊' : 'points capsule'), false)
       assert.equal(text.includes(expected.diagnostics), false, 'diagnostics content must not render in Account')
       assert.equal(text.includes(expected.sdk), false, 'SDK content must not render in Account')
@@ -556,7 +575,9 @@ test('Account pool shows each account own quota and points, refreshes only its t
     },
   }, async ({ renderSettings, calls, fixtures }) => {
     const cardOf = (tree, short) => {
-      const nodes = findHost(tree, (node) => node.tag === 'div' && textOf(node).includes(short) && findHost(node, (child) => child.tag === 'button').length >= 4)
+      const nodes = findHost(tree, (node) => node.tag === 'article' && node.props.className === 'dbw-acc-card' && textOf(node).includes(short)
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新额度 · ' + short).length === 1
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新点数 · ' + short).length === 1)
       nodes.sort((a, b) => countNodes(a) - countNodes(b))
       return nodes[0]
     }
@@ -577,52 +598,57 @@ test('Account pool shows each account own quota and points, refreshes only its t
     const textC = textOf(cardC)
     const textD = textOf(cardD)
     const textE = textOf(cardE)
-    assert.ok(textA.includes('当前账号'))
-    assert.ok(textA.includes('剩余额度：6,705'))
+    assert.ok(textA.includes('默认账号'))
+    assert.ok(textA.includes('剩余额度') && textA.includes('6,705'))
+    assert.ok(textA.includes('网页登录'))
+    assert.ok(textA.includes('点数 0 · 技能 4'))
+    assert.equal(textOf(findHost(cardA, (node) => node.tag === 'details')[0]).includes('更多明细'), true)
     assert.ok(!textA.includes('套餐剩余'), 'gift/other quota must not be mislabeled as a plan balance')
     assert.ok(textA.includes('额度窗口（1）'))
-    assert.ok(textA.includes('活动赠送额度: 剩余 6,705 · 总额 6,900 · 已用 195 · 上游比例 2% · 到期 '))
-    assert.ok(textA.includes('点数记录：0 条 · 技能/连接器：4 个'))
+    assert.ok(textA.includes('活动赠送额度 剩余 6,705 总额 6,900 已用 195 上游比例 2% 到期 '))
+    assert.ok(textA.includes('点数记录：0 条 技能/连接器：4 个'))
     assert.ok(textA.includes('读取于 '))
     assert.equal(textA.includes('更新于'), false, 'the timestamp is when the host read the snapshot, not an upstream update')
-    assert.equal(textA.includes('当前账号') && textOf(tree).split('当前账号').length - 1, 1, 'only the active account is marked current')
-    assert.ok(!textB.includes('当前账号'), 'reading values or active state must not leak from A to B')
+    assert.equal(findHost(tree, (node) => node.tag === 'span' && textOf(node) === '默认账号').length, 1, 'only the active account is marked default')
+    assert.ok(!textB.includes('默认账号'), 'reading values or active state must not leak from A to B')
     assert.ok(!textB.includes('6,705') && !textB.includes('点数记录：0 条'))
     assert.ok(!textA.includes('2,100'))
-    assert.ok(textB.includes('（禁用）'))
-    assert.ok(textB.includes('剩余额度：2,100'))
-    assert.ok(textB.includes('每日额度: 剩余 2,100 · 总额 2,100 · 已用 0 · 上游比例 0%'))
-    assert.ok(textB.includes('点数记录：3 条 · 技能/连接器：4 个'))
-    assert.ok(textB.includes('⚠ 读取失败：点数读取暂时失败'), 'stale points must stay visible together with their error')
+    assert.ok(textB.includes('已禁用'))
+    assert.ok(textB.includes('桌面端'))
+    assert.ok(textB.includes('剩余额度') && textB.includes('2,100'))
+    assert.ok(textB.includes('每日额度 剩余 2,100 总额 2,100 已用 0 上游比例 0%'))
+    assert.ok(textB.includes('点数记录：3 条 技能/连接器：4 个'))
+    assert.ok(textB.includes('读取失败：点数读取暂时失败'), 'stale points must stay visible together with their error')
 
     // A successful snapshot with absent upstream fields is not "not refreshed".
-    assert.ok(textC.includes('剩余额度：上游未返回'))
-    assert.ok(textC.includes('点数记录：上游未返回 · 技能/连接器：上游未返回'))
+    assert.ok(textC.includes('剩余额度') && textC.includes('未返回'))
+    assert.ok(textC.includes('点数与技能：上游未返回相应列表。'))
     assert.ok(textC.includes('读取于 '))
     assert.equal(textC.includes('未刷新'), false, 'a successful response with missing fields must say upstream did not return them')
     assert.equal(textC.includes('暂无可用数据'), false)
 
     // No snapshot is unrefreshed; an error without an old value is unavailable, with its actual error.
-    assert.ok(textD.includes('额度：未刷新，点击「刷新额度」读取。'))
+    assert.ok(textD.includes('剩余额度') && textD.includes('未刷新'))
     assert.ok(textD.includes('暂无可用数据'))
-    assert.ok(textD.includes('⚠ 读取失败：点数接口返回 HTTP 429'))
+    assert.ok(textD.includes('读取失败：点数接口返回 HTTP 429'))
     assert.equal(textD.includes('点数记录：'), false, 'a failed read without a value must not fabricate zero counts')
 
     // Missing subfields are omitted rather than zero-filled; a lone window can supply its own remaining value.
-    assert.ok(textE.includes('剩余额度：850'))
-    assert.ok(textE.includes('每日赠送: 剩余 850'))
+    assert.ok(textE.includes('剩余额度') && textE.includes('850'))
+    assert.ok(textE.includes('每日赠送 剩余 850'))
     assert.equal(textE.includes('总额'), false)
     assert.equal(textE.includes('已用'), false)
     assert.equal(textE.includes('上游比例'), false)
-    assert.equal(textE.includes('到期'), false)
-    assert.ok(textE.includes('点数记录：上游未返回 · 技能/连接器：4 个'), 'an explicit missing count must not fall back to the empty compatibility array')
+    assert.equal(findHost(cardE, (node) => node.tag === 'div' && textOf(node) === '每日赠送 剩余 850').length >= 1, true, 'missing quota window fields stay omitted')
+    assert.equal(textE.includes('总额') && textE.includes('已用'), false, 'missing fields are not rendered as a dense concatenated label')
+    assert.ok(textE.includes('点数记录：上游未返回 技能/连接器：4 个'), 'an explicit missing count must not fall back to the empty compatibility array')
     assert.equal(textOf(tree).includes('只读额度与点数'), false, 'the old aggregate quota/points card must be removed')
     for (const card of [cardA, cardB, cardC, cardD, cardE]) {
       assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新额度').length, 1)
       assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新点数').length, 1)
     }
 
-    // Refresh only B quota; while pending the operation is labeled and other rows wait, then only B updates.
+    // Refresh only B quota; while pending only that control is busy and disabled.
     findButton(cardB, '刷新额度').props.onClick()
     await flush(1)
     assert.equal(gates.length, 1)
@@ -630,19 +656,31 @@ test('Account pool shows each account own quota and points, refreshes only its t
     tree = renderSettings()
     cardB = cardOf(tree, '01234567')
     const pendingButtons = findHost(cardB, (node) => node.tag === 'button')
-    assert.ok(pendingButtons.some((node) => textOf(node) === '刷新中…'))
-    assert.ok(pendingButtons.every((node) => node.props.disabled), 'the targeted row shows pending and cannot be double-submitted')
+    const pendingQuota = pendingButtons.find((node) => node.props['aria-label'] === '刷新额度 · 01234567')
+    const idlePoints = pendingButtons.find((node) => node.props['aria-label'] === '刷新点数 · 01234567')
+    assert.equal(textOf(pendingQuota), '刷新中…')
+    assert.equal(pendingQuota.props.disabled, true, 'the clicked button prevents its own double-submit')
+    assert.equal(pendingQuota.props['aria-busy'], 'true')
+    assert.equal(textOf(idlePoints), '刷新点数')
+    assert.equal(idlePoints.props.disabled, false, 'the sibling metric button stays usable')
+    assert.equal(idlePoints.props['aria-busy'], undefined)
+    assert.ok(pendingButtons.filter((node) => node !== pendingQuota).every((node) => node.props.disabled === false), 'no other button in the same card is toggled')
     cardA = cardOf(tree, 'abcd1234')
-    assert.ok(findHost(cardA, (node) => node.tag === 'button').every((node) => node.props.disabled), 'other account operations wait for the in-flight refresh')
+    assert.ok(findHost(cardA, (node) => node.tag === 'button').every((node) => node.props.disabled === false), 'other accounts and top-level controls never enter a global busy state')
+    assert.equal(findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')[0].props.disabled, false, 'the auto-switch control stays enabled during a reading refresh')
     gates[0].resolve({ status: 200, text: async () => JSON.stringify({ ok: true, kind: 'quota', accountId: idB, value: { remainingAmount: 1900, totalAmount: 2000, windows: [{ name: '每日额度', total: 2000, used: 100, remaining: 1900, percent: 5, endTime: 1799389430754 }] } }) })
     await flush()
     tree = renderSettings()
     cardA = cardOf(tree, 'abcd1234')
     cardB = cardOf(tree, '01234567')
-    assert.ok(textOf(cardB).includes('剩余额度：1,900'))
-    assert.ok(textOf(cardB).includes('每日额度: 剩余 1,900 · 总额 2,000 · 已用 100 · 上游比例 5% · 到期 '))
-    assert.ok(textOf(cardB).includes('点数记录：3 条 · 技能/连接器：4 个'))
-    assert.ok(textOf(cardA).includes('剩余额度：6,705'), 'refreshing B must leave A cached reading untouched')
+    const completedQuota = findHost(cardB, (node) => node.tag === 'button' && node.props['aria-label'] === '刷新额度 · 01234567')[0]
+    assert.equal(textOf(completedQuota), '刷新额度')
+    assert.equal(completedQuota.props.disabled, false)
+    assert.equal(completedQuota.props['aria-busy'], undefined)
+    assert.ok(textOf(cardB).includes('剩余额度') && textOf(cardB).includes('1,900'))
+    assert.ok(textOf(cardB).includes('每日额度 剩余 1,900 总额 2,000 已用 100 上游比例 5% 到期 '))
+    assert.ok(textOf(cardB).includes('点数记录：3 条 技能/连接器：4 个'))
+    assert.ok(textOf(cardA).includes('剩余额度') && textOf(cardA).includes('6,705'), 'refreshing B must leave A cached reading untouched')
     assert.ok(textOf(tree).includes('已完成'))
     assert.equal(calls.filter((call) => call.suffix === '/status' && call.method === 'GET').length >= 2, true)
 
@@ -653,23 +691,299 @@ test('Account pool shows each account own quota and points, refreshes only its t
     tree = renderSettings()
     cardA = cardOf(tree, 'abcd1234')
     cardB = cardOf(tree, '01234567')
-    assert.ok(textOf(cardB).includes('点数记录：3 条 · 技能/连接器：4 个'))
-    assert.ok(textOf(cardB).includes('⚠ 读取失败：点数刷新失败：上游限流'))
-    assert.ok(textOf(cardA).includes('点数记录：0 条 · 技能/连接器：4 个'))
+    assert.ok(textOf(cardB).includes('点数记录：3 条 技能/连接器：4 个'))
+    assert.ok(textOf(cardB).includes('读取失败：点数刷新失败：上游限流'))
+    assert.ok(textOf(cardA).includes('点数记录：0 条 技能/连接器：4 个'))
     assert.equal(textOf(cardA).includes('上游限流'), false)
     assert.equal(textOf(tree).includes('点数刷新失败：上游限流'), true, 'the failed operation is also reported')
     assert.equal(fixtures.status.pool.find((row) => row.id === idB).readings.points.value.count, 7)
     assert.equal(fixtures.status.pool.find((row) => row.id === idB).readings.points.value.pointsCount, 3)
 
     // Switch/remove actions carry the full opaque account id rather than a display prefix.
-    findButton(cardB, '设为当前').props.onClick()
+    cardC = cardOf(tree, 'fedcba98')
+    findButton(cardC, '设为默认').props.onClick()
     await flush()
-    assert.deepEqual(calls.filter((call) => call.suffix === '/account/active').at(-1).body, { id: idB })
+    assert.deepEqual(calls.filter((call) => call.suffix === '/account/active').at(-1).body, { id: idC })
     tree = renderSettings()
     cardC = cardOf(tree, 'fedcba98')
     findButton(cardC, '移除').props.onClick()
+    await flush(1)
+    tree = renderSettings()
+    cardC = cardOf(tree, 'fedcba98')
+    assert.equal(calls.filter((call) => call.suffix === '/accounts' && call.method === 'DELETE').length, 0, 'first click only arms confirmation')
+    findButton(cardC, '再次点击确认移除').props.onClick()
     await flush()
     assert.deepEqual(calls.filter((call) => call.suffix === '/accounts' && call.method === 'DELETE').at(-1).body, { id: idC })
+  })
+})
+
+test('independent refreshes run concurrently and only each clicked button is busy', async () => {
+  const idA = 'abcd1234ef567890'
+  const idB = '0123456789abcdef'
+  const gateQuotaB = deferred()
+  const gatePointsA = deferred()
+  const gateStaleStatus = deferred()
+  const requested = []
+  let statusGets = 0
+  let staleSnapshot = null
+  const ok = (kind, accountId, value) => ({ status: 200, text: async () => JSON.stringify({ ok: true, kind, accountId, value }) })
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body, fixtures }) => {
+      if (method === 'GET' && suffix === '/status') {
+        statusGets += 1
+        if (statusGets === 2) {
+          staleSnapshot = JSON.parse(JSON.stringify(fixtures.status))
+          await gateStaleStatus.promise
+          return { status: 200, text: async () => JSON.stringify(staleSnapshot) }
+        }
+        return null
+      }
+      if (method === 'POST' && suffix === '/readings/quota' && body.accountId === idB) {
+        requested.push('quotaB')
+        const result = await gateQuotaB.promise
+        const value = JSON.parse(await result.text()).value
+        fixtures.status.pool.find((row) => row.id === idB).readings.quota = { value, error: '', at: 1700000020000, errorAt: 0 }
+        return result
+      }
+      if (method === 'POST' && suffix === '/readings/points' && body.accountId === idA) {
+        requested.push('pointsA')
+        const result = await gatePointsA.promise
+        const value = JSON.parse(await result.text()).value
+        fixtures.status.pool.find((row) => row.id === idA).readings.points = { value, error: '', at: 1700000022000, errorAt: 0 }
+        return result
+      }
+      return null
+    },
+  }, async ({ renderSettings, calls }) => {
+    renderSettings()
+    await flush()
+    const cardOf = (tree, short) => {
+      const nodes = findHost(tree, (node) => node.tag === 'article' && node.props.className === 'dbw-acc-card' && textOf(node).includes(short)
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新额度 · ' + short).length === 1
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新点数 · ' + short).length === 1)
+      nodes.sort((a, b) => countNodes(a) - countNodes(b))
+      return nodes[0]
+    }
+    const buttonBy = (card, label) => findHost(card, (node) => node.tag === 'button' && node.props['aria-label'] === label)[0]
+    let tree = renderSettings()
+    assert.equal(statusGets, 1, 'mount reads status once')
+    let cardB = cardOf(tree, '01234567')
+    buttonBy(cardB, '刷新额度 · 01234567').props.onClick()
+    await flush(1)
+    assert.deepEqual(requested, ['quotaB'])
+    tree = renderSettings()
+    let cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.equal(buttonBy(cardB, '刷新额度 · 01234567').props.disabled, true)
+    assert.equal(buttonBy(cardB, '刷新点数 · 01234567').props.disabled, false)
+    assert.equal(buttonBy(cardA, '刷新点数 · abcd1234').props.disabled, false)
+
+    // While B quota is still in flight, refresh A points through its own button.
+    buttonBy(cardA, '刷新点数 · abcd1234').props.onClick()
+    await flush(1)
+    assert.deepEqual(requested, ['quotaB', 'pointsA'])
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.equal(textOf(buttonBy(cardB, '刷新额度 · 01234567')), '刷新中…')
+    assert.equal(textOf(buttonBy(cardA, '刷新点数 · abcd1234')), '刷新中…')
+    assert.equal(buttonBy(cardA, '刷新点数 · abcd1234').props['aria-busy'], 'true')
+    assert.equal(buttonBy(cardA, '刷新额度 · abcd1234').props.disabled, false)
+    assert.equal(buttonBy(cardB, '刷新点数 · 01234567').props.disabled, false)
+    // Re-clicking the same pending control before React re-renders must not duplicate it.
+    buttonBy(cardA, '刷新点数 · abcd1234').props.onClick()
+    await flush(1)
+    assert.deepEqual(requested, ['quotaB', 'pointsA'])
+    assert.equal(calls.filter((call) => call.suffix === '/readings/points' && call.method === 'POST').length, 1)
+
+    // Complete B quota first. Its status refresh is held so a later stale snapshot can arrive last.
+    gateQuotaB.resolve(ok('quota', idB, { remainingAmount: 1234, totalAmount: 2000, windows: [{ name: '每日额度', total: 2000, used: 766, remaining: 1234, percent: 38.3 }] }))
+    await flush(1)
+    assert.equal(statusGets, 2, 'first completion publishes its own status request')
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.equal(buttonBy(cardB, '刷新额度 · 01234567').props.disabled, false)
+    assert.equal(textOf(buttonBy(cardB, '刷新额度 · 01234567')), '刷新额度')
+    assert.ok(textOf(cardB).includes('2,100'), 'held status has not repainted the value yet; the button itself is already released')
+    assert.equal(buttonBy(cardA, '刷新点数 · abcd1234').props.disabled, true, 'A remains busy independently')
+
+    // Complete A points. Its newer status response is accepted immediately.
+    gatePointsA.resolve(ok('points', idA, { available: true, pointsCount: 7, connectorsCount: 2 }))
+    await flush()
+    assert.equal(statusGets, 3)
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.equal(buttonBy(cardA, '刷新点数 · abcd1234').props.disabled, false)
+    assert.equal(textOf(buttonBy(cardA, '刷新点数 · abcd1234')), '刷新点数')
+    assert.ok(textOf(cardA).includes('点数 7 · 技能 2'))
+    assert.ok(textOf(cardB).includes('1,234'))
+
+    // The held status snapshot predates A's points result. Arriving last, it must be ignored.
+    assert.equal(staleSnapshot && staleSnapshot.pool.find((row) => row.id === idA).readings.points.value.pointsCount, 0)
+    gateStaleStatus.resolve()
+    await flush()
+    tree = renderSettings()
+    cardA = cardOf(tree, 'abcd1234')
+    cardB = cardOf(tree, '01234567')
+    assert.ok(textOf(cardA).includes('点数 7 · 技能 2'), 'older status response never rolls back newer UI state')
+    assert.ok(textOf(cardB).includes('1,234'))
+  })
+})
+
+test('Account cards prioritize routing status and metrics, keep details collapsible, and persist auto-switch changes', async () => {
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body, fixtures }) => {
+      if (suffix === '/pool/auto-switch' && method === 'POST') {
+        fixtures.status.poolEnabled = body.enabled
+        return { status: 200, text: async () => JSON.stringify({ ok: true, enabled: body.enabled }) }
+      }
+      return null
+    },
+  }, async ({ renderSettings, calls, fixtures }) => {
+    const pool = fixtures.status.pool
+    pool[1].disabled = false
+    pool[1].status = { code: 'login-invalid', reasonCode: 'auth' }
+    pool[1].login = { state: 'rejected', reasonCode: 'auth', expiresAt: null, proactive: false, browserBacked: false }
+    pool[2].status = { code: 'cooling', reasonCode: 'rate-limit' }
+    pool[2].cooldown = { kind: 'rate-limit', until: Date.now() + 180000, remainingMs: 180000 }
+    pool[2].eligible = false
+    pool[3].status = { code: 'renewing', reasonCode: '' }
+    pool[3].login = { state: 'renewing', reasonCode: '', expiresAt: 1799389430754, proactive: true, browserBacked: true }
+    pool[0].login.reasonCode = 'browser_unavailable'
+    renderSettings()
+    await flush()
+    let tree = renderSettings()
+    const cardOf = (short) => {
+      const nodes = findHost(tree, (node) => node.tag === 'article' && node.props.className === 'dbw-acc-card' && textOf(node).includes(short)
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新额度 · ' + short).length === 1
+        && findHost(node, (child) => child.tag === 'button' && child.props && child.props['aria-label'] === '刷新点数 · ' + short).length === 1)
+      nodes.sort((a, b) => countNodes(a) - countNodes(b))
+      return nodes[0]
+    }
+    const cardA = cardOf('abcd1234'); const cardB = cardOf('01234567'); const cardC = cardOf('fedcba98'); const cardD = cardOf('00112233')
+    assert.ok(cardA && cardB && cardC && cardD)
+    const text = textOf(tree)
+    const summary = findHost(tree, (node) => node.props.role === 'group' && String(node.props['aria-label'] || '').startsWith('可用 3'))[0]
+    assert.ok(summary, 'summary exposes an accessible overview')
+    assert.deepEqual(findHost(summary, (node) => String(node.props.className || '').split(' ').includes('dbw-acc-count')).map((node) => textOf(node)), ['可用 3', '待处理 1', '冷却 1', '禁用 0'])
+    assert.deepEqual(findHost(summary, (node) => node.props['data-kind']).map((node) => node.props['data-zero']), [undefined, undefined, undefined, 'true'])
+    assert.ok(text.includes('自动切换 · 已开启'))
+    assert.ok(textOf(cardB).includes('登录已失效'))
+    assert.ok(textOf(cardB).includes('登录已失效，请重新登录后再试。'))
+    assert.equal(textOf(cardB).includes('已禁用'), false)
+    assert.ok(textOf(cardB).includes('2,100'), 'cached quota remains visible beside an auth warning')
+    assert.ok(textOf(cardC).includes('冷却中'))
+    assert.ok(textOf(cardC).includes('上游限流，约剩 3 分钟。'))
+    assert.ok(textOf(cardD).includes('正在续期'))
+    assert.ok(textOf(cardD).includes('可提前续期（复用已打开的专用登录浏览器）'))
+    assert.ok(textOf(cardD).includes('预计到期：'))
+    assert.ok(textOf(cardA).includes('续期提示：专用登录浏览器当前不可用，稍后自动重试。'))
+    // Each card has one native collapsed details area; key figures and status remain outside it.
+    assert.equal(findHost(cardA, (node) => node.tag === 'details').length, 1)
+    assert.equal(findHost(cardA, (node) => node.tag === 'details')[0].children[0].props.open, undefined)
+    assert.equal(textOf(findHost(cardA, (node) => node.tag === 'summary')[0]), '更多明细')
+    const metricTiles = findHost(cardA, (node) => node.tag === 'div' && String(node.props.className || '').split(' ').includes('dbw-acc-metric'))
+    assert.equal(metricTiles.length, 2)
+    assert.ok(metricTiles[0].props.className.includes('dbw-acc-metric--primary') && metricTiles[0].props['data-metric'] === 'quota')
+    assert.ok(metricTiles[1].props.className.includes('dbw-acc-metric--secondary') && metricTiles[1].props['data-metric'] === 'points')
+    assert.ok(textOf(metricTiles[0]).includes('剩余额度') && textOf(metricTiles[0]).includes('6,705'))
+    assert.ok(textOf(metricTiles[1]).includes('点数/技能') && textOf(metricTiles[1]).includes('点数 0 · 技能 4'))
+    const secondaryParts = findHost(cardA, (node) => String(node.props.className || '').includes('dbw-acc-detail-pairs'))[0]
+    assert.ok(secondaryParts, 'points and skills are displayed as separate detail values')
+    assert.equal(findButton(cardB, '设为默认'), undefined, 'disabled or invalid accounts cannot be chosen as default from the card')
+    assert.ok(findButton(cardD, '设为默认'), 'a renewing but still eligible standby can be chosen')
+
+    const checkbox = findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')[0]
+    assert.equal(checkbox.props['aria-checked'], 'true')
+    checkbox.props.onClick()
+    await flush()
+    tree = renderSettings()
+    assert.deepEqual(calls.filter((call) => call.suffix === '/pool/auto-switch').at(-1).body, { enabled: false })
+    assert.equal(fixtures.status.poolEnabled, false)
+    assert.ok(textOf(tree).includes('自动切换 · 已关闭'))
+    assert.equal(findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')[0].props['aria-checked'], 'false')
+  })
+})
+
+test('Account presentation uses scoped DSH theme tokens, calm semantic states, and accessible reduced-motion controls', async () => {
+  await withClient('zh', null, async ({ renderSettings }) => {
+    renderSettings()
+    await flush()
+    const tree = renderSettings()
+    const classTokens = (node) => String(node.props && node.props.className || '').split(/\s+/)
+    const rootNode = findHost(tree, (node) => classTokens(node).includes('dbw-acc-root'))[0]
+    assert.ok(rootNode, 'account tab uses a scoped theme root')
+    const styleNode = findHost(rootNode, (node) => node.tag === 'style')[0]
+    assert.equal(findHost(rootNode, (node) => node.tag === 'style').length, 1, 'one scoped stylesheet is rendered')
+    const css = styleNode.children.map(String).join('')
+    for (const token of [
+      '--dsw-alias-settings-card-fill', '--dsw-alias-settings-card-stroke', '--dsw-alias-label-primary', '--dsw-alias-label-secondary',
+      '--dsw-alias-label-tertiary', '--dsw-alias-interactive-bg-hover', '--dsw-alias-border-l1', '--dsw-alias-state-business-primary',
+      '--dsw-alias-state-error-primary', '--dsw-alias-state-warn-label', '--dsw-alias-button-primary-fill', '--dsw-radius-xl',
+    ]) assert.ok(css.includes('var(' + token), 'missing theme-aware token ' + token)
+    for (const oldColor of ['#0969da', '#d0d7de', '#f6f8fa', '#dafbe1', '#ddf4ff', '#ffebe9', '#fff8c5', '#eaeef2']) {
+      assert.equal(css.toLowerCase().includes(oldColor), false, 'legacy hard-coded palette leaked into account styles: ' + oldColor)
+    }
+    assert.ok(css.includes('.dbw-acc-card') && css.includes('.dbw-acc-btn-primary') && css.includes('.dbw-acc-switch-control'))
+    assert.ok(css.includes(':focus-visible') && css.includes('prefers-reduced-motion: reduce'), 'keyboard focus and reduced-motion safeguards are declared')
+    assert.ok(css.includes('@media (hover: hover)') && css.includes('grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr));'), 'hover states and an adaptive two-column grid are declared')
+    assert.ok(css.includes('@keyframes dbw-acc-spin') && !/(?:scale|ripple)\(/.test(css), 'only the target button spinner animates, with no press scale or ripple')
+    assert.equal(findHost(rootNode, (node) => node.props && node.props.style).length, 0, 'account presentation is class based instead of scattered inline colors')
+
+    const grid = findHost(rootNode, (node) => classTokens(node).includes('dbw-acc-grid'))[0]
+    const cards = findHost(grid, (node) => node.tag === 'article' && classTokens(node).includes('dbw-acc-card'))
+    assert.equal(cards.length, 5)
+    assert.deepEqual(cards.map((card) => card.props['data-status']), ['active', 'disabled', 'standby', 'standby', 'standby'])
+    assert.deepEqual(cards.map((card) => card.props['data-default']), ['true', 'false', 'false', 'false', 'false'])
+    const cardA = cards[0]
+    assert.ok(textOf(cardA).includes('豆包账号 · abcd1234') && textOf(cardA).includes('网页登录'))
+    const status = findHost(cardA, (node) => classTokens(node).includes('dbw-acc-status'))[0]
+    assert.equal(status.props['data-status'], 'active')
+    assert.ok(findHost(status, (node) => classTokens(node).includes('dbw-acc-status-dot') && node.props['aria-hidden'] === 'true').length === 1)
+    const allSvg = findHost(cardA, (node) => node.tag === 'svg')
+    assert.ok(allSvg.length >= 5 && allSvg.every((node) => node.props['aria-hidden'] === 'true'), 'decorative icons never pollute accessible names')
+    const metrics = findHost(cardA, (node) => node.tag === 'div' && classTokens(node).includes('dbw-acc-metric'))
+    assert.equal(metrics.length, 2)
+    assert.ok(classTokens(metrics[0]).includes('dbw-acc-metric--primary') && classTokens(metrics[1]).includes('dbw-acc-metric--secondary'))
+    assert.equal(metrics[0].props['data-metric'], 'quota'); assert.equal(metrics[1].props['data-metric'], 'points')
+    assert.ok(findHost(metrics[0], (node) => classTokens(node).includes('dbw-acc-metric-time')).length === 1, 'reading timestamp is secondary metadata')
+    const emptyCard = cards[2]
+    const emptyMetrics = findHost(emptyCard, (node) => node.tag === 'div' && classTokens(node).includes('dbw-acc-metric'))
+    assert.ok(emptyMetrics.every((node) => classTokens(node).includes('is-empty')), 'no-data values collapse into low-noise placeholders instead of large empty KPIs')
+    const staleError = findHost(cards[1], (node) => classTokens(node).includes('dbw-acc-metric-error'))[0]
+    assert.ok(staleError && staleError.props.role === 'status' && findHost(staleError, (node) => node.tag === 'svg').length === 1)
+    assert.equal(textOf(tree).includes('⚠'), false, 'warning icon is rendered as an accessible decorative SVG, not emoji')
+
+    const summary = findHost(rootNode, (node) => node.props.role === 'group' && node.props['aria-label'] === '可用 4 · 待处理 0 · 冷却 0 · 禁用 1')[0]
+    assert.ok(summary)
+    assert.deepEqual(findHost(summary, (node) => node.tag === 'span' && classTokens(node).includes('dbw-acc-count')).map((node) => textOf(node)), ['可用 4', '待处理 0', '冷却 0', '禁用 1'])
+    assert.deepEqual(findHost(summary, (node) => classTokens(node).includes('dbw-acc-count')).map((node) => node.props['data-zero']), [undefined, 'true', 'true', undefined])
+    assert.equal(findHost(rootNode, (node) => node.tag === 'input').length, 0, 'Account uses native button semantics for custom controls')
+    const switchControl = findHost(rootNode, (node) => node.tag === 'button' && node.props.role === 'switch')[0]
+    assert.equal(switchControl.props['aria-checked'], 'true')
+    assert.ok(textOf(switchControl).includes('自动切换 · 已开启') && findHost(switchControl, (node) => classTokens(node).includes('dbw-acc-switch')).length === 1)
+    const summaryNode = findHost(cardA, (node) => node.tag === 'summary')[0]
+    assert.equal(textOf(summaryNode), '更多明细')
+    assert.ok(findHost(summaryNode, (node) => classTokens(node).includes('dbw-acc-chevron')).length === 1)
+    const details = findHost(cardA, (node) => node.tag === 'details')[0]
+    const detailBody = findHost(details, (node) => classTokens(node).includes('dbw-acc-detail-body'))[0]
+    assert.equal(detailBody.props.open, undefined, 'details stay collapsed by default')
+    const windowBlocks = findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-window'))
+    assert.equal(windowBlocks.length, 1)
+    assert.deepEqual(findHost(windowBlocks[0], (node) => classTokens(node).includes('dbw-acc-window-meta')).length, 1)
+    assert.ok(findHost(windowBlocks[0], (node) => classTokens(node).includes('dbw-acc-window-remaining')).length === 1)
+    const danger = findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-danger-zone'))[0]
+    assert.ok(danger.props.role === 'group')
+    const removeButton = findHost(danger, (node) => node.tag === 'button')[0]
+    assert.ok(classTokens(removeButton).includes('dbw-acc-btn-danger'))
+    for (const card of cards) {
+      const buttons = findHost(card, (node) => node.tag === 'button')
+      assert.ok(buttons.length >= 3)
+      assert.ok(buttons.every((node) => classTokens(node).includes('dbw-acc-btn') && !node.props.style), 'every card action uses the scoped button style')
+    }
+    assert.ok(findHost(cards[3], (node) => node.tag === 'button' && textOf(node) === '设为默认').length === 1)
   })
 })
 

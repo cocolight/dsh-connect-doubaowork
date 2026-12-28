@@ -56,10 +56,66 @@ window.__ModuleLoader__.load({
       poolTitle: '账号池',
       poolCount: '共 {count} 个',
       poolEmpty: '尚未配置账号，请使用上方登录入口。',
+      poolSummary: '可用 {available} · 待处理 {attention} · 冷却 {cooling} · 禁用 {disabled}',
+      summaryAvailable: '可用 {count}',
+      summaryAttention: '待处理 {count}',
+      summaryCooling: '冷却 {count}',
+      summaryDisabled: '禁用 {count}',
+      poolAutoSwitch: '自动切换',
+      poolAutoSwitchOn: '已开启',
+      poolAutoSwitchOff: '已关闭',
+      poolAutoSwitchHint: '新对话优先使用默认账号；账号失效、限流或正忙时，才在本轮尚未输出内容前换用可用成员。',
+      accountDefault: '默认账号',
+      accountStandby: '备用可用',
+      accountTitle: '豆包账号',
+      accountSourceWeb: '网页登录',
+      accountSourceDesktop: '桌面端',
+      accountSourceUnknown: '未知来源',
+      statusDisabled: '已禁用',
+      statusCooling: '冷却中',
+      statusRenewing: '正在续期',
+      statusLoginInvalid: '登录已失效',
+      statusLoginExpired: '登录已过期',
+      statusOutOfPool: '未加入池',
+      cooldownRisk: '风控熔断',
+      cooldownRateLimit: '上游限流',
+      cooldownChallenge: '需要人工验证',
+      cooldownGeneric: '暂时不可用',
+      cooldownHint: '{reason}，约剩 {time}。',
+      loginInvalidHint: '登录已失效，请重新登录后再试。',
+      loginExpiredHint: '登录已过期，请重新登录后再试。',
+      loginExpiredByServer: '上游已清除登录 Cookie，请重新登录。',
+      loginIdentityChanged: '上游账号标识发生变化，已停止使用该凭据，请重新登录。',
+      metricQuota: '剩余额度',
+      metricPoints: '点数/技能',
+      metricRecordsUnit: '条',
+      metricPointsShort: '点数 {points} · 技能 {connectors}',
+      missingShort: '未返回',
+      notFetchedShort: '未刷新',
+      detailsMore: '更多明细',
+      detailsRemoveTitle: '移除账号',
+      detailsQuotaTitle: '额度窗口（{count}）',
+      detailsPointsTitle: '点数与技能',
+      loginDetailsTitle: '登录保障',
+      loginProactive: '可提前续期（复用已打开的专用登录浏览器）',
+      loginRotationOnly: '仅响应续签，无法提前续期',
+      loginExpiresAt: '预计到期：{time}',
+      loginExpiryUnknown: '到期时间未知',
+      loginLastVerified: '最近核验：{time}',
+      loginLastRenewed: '最近续期：{time}',
+      loginRenewalIssue: '续期提示：{reason}',
+      renewBrowserUnavailable: '专用登录浏览器当前不可用，稍后自动重试。',
+      renewBrowserLoggedOut: '专用浏览器已退出该账号，本次未能续期。',
+      renewBrowserMismatch: '专用浏览器当前登录的是其他账号，未覆盖已有凭据。',
+      renewRotationConflict: '检测到并发续签冲突，已保留较新的凭据。',
+      durationMinutes: '{minutes} 分钟',
+      durationHoursMinutes: '{hours} 小时 {minutes} 分钟',
+      confirmRemove: '再次点击确认移除',
+      removeHint: '移除后该账号的缓存额度与点数会被清除。',
       accountDisabled: '（禁用）',
       accountCooling: '（冷却）',
       currentAccount: '当前账号',
-      setActive: '设为当前',
+      setActive: '设为默认',
       remove: '移除',
       accountQuotaLine: '额度：套餐剩余 {remaining} · 额度窗口 {windows} 个',
       accountPointsLine: '点数/技能：{points}',
@@ -216,10 +272,66 @@ window.__ModuleLoader__.load({
       poolTitle: 'Account pool',
       poolCount: '{count} total',
       poolEmpty: 'No account configured. Use a sign-in option above.',
+      poolSummary: '{available} available · {attention} need attention · {cooling} cooling · {disabled} disabled',
+      summaryAvailable: '{count} available',
+      summaryAttention: '{count} need attention',
+      summaryCooling: '{count} cooling',
+      summaryDisabled: '{count} disabled',
+      poolAutoSwitch: 'Auto switch',
+      poolAutoSwitchOn: 'On',
+      poolAutoSwitchOff: 'Off',
+      poolAutoSwitchHint: 'New chats prefer the default account. Only before any visible output, a failed, rate-limited or busy account is replaced by an available member.',
+      accountDefault: 'Default account',
+      accountStandby: 'Available standby',
+      accountTitle: 'Doubao account',
+      accountSourceWeb: 'Web sign-in',
+      accountSourceDesktop: 'Desktop',
+      accountSourceUnknown: 'Unknown source',
+      statusDisabled: 'Disabled',
+      statusCooling: 'Cooling down',
+      statusRenewing: 'Renewing',
+      statusLoginInvalid: 'Sign-in invalid',
+      statusLoginExpired: 'Sign-in expired',
+      statusOutOfPool: 'Not in pool',
+      cooldownRisk: 'Risk-control circuit open',
+      cooldownRateLimit: 'Upstream rate limit',
+      cooldownChallenge: 'Manual verification required',
+      cooldownGeneric: 'Temporarily unavailable',
+      cooldownHint: '{reason}, about {time} remaining.',
+      loginInvalidHint: 'Sign-in is no longer valid. Sign in again before retrying.',
+      loginExpiredHint: 'Sign-in has expired. Sign in again before retrying.',
+      loginExpiredByServer: 'Upstream cleared the login cookie. Sign in again.',
+      loginIdentityChanged: 'Upstream account identity changed; this credential is no longer used. Sign in again.',
+      metricQuota: 'Remaining quota',
+      metricPoints: 'Points / skills',
+      metricRecordsUnit: 'records',
+      metricPointsShort: 'points {points} · skills {connectors}',
+      missingShort: 'Not returned',
+      notFetchedShort: 'Not refreshed',
+      detailsMore: 'More details',
+      detailsRemoveTitle: 'Remove account',
+      detailsQuotaTitle: 'Quota windows ({count})',
+      detailsPointsTitle: 'Points and skills',
+      loginDetailsTitle: 'Sign-in protection',
+      loginProactive: 'Can renew early via the already-open dedicated sign-in browser',
+      loginRotationOnly: 'Response rotation only; no early renewal',
+      loginExpiresAt: 'Estimated expiry: {time}',
+      loginExpiryUnknown: 'Expiry time unknown',
+      loginLastVerified: 'Last verified: {time}',
+      loginLastRenewed: 'Last renewed: {time}',
+      loginRenewalIssue: 'Renewal note: {reason}',
+      renewBrowserUnavailable: 'The dedicated sign-in browser is unavailable; will retry automatically later.',
+      renewBrowserLoggedOut: 'The dedicated browser is signed out of this account, so this renewal did not run.',
+      renewBrowserMismatch: 'The dedicated browser is signed in to another account; existing credentials were not overwritten.',
+      renewRotationConflict: 'A concurrent renewal conflict was detected; the newer credentials were kept.',
+      durationMinutes: '{minutes} min',
+      durationHoursMinutes: '{hours} h {minutes} min',
+      confirmRemove: 'Click again to confirm removal',
+      removeHint: 'Removing clears this account’s cached quota and points.',
       accountDisabled: ' (disabled)',
       accountCooling: ' (cooling)',
       currentAccount: 'Current account',
-      setActive: 'Set active',
+      setActive: 'Set as default',
       remove: 'Remove',
       accountQuotaLine: 'Quota: plan remaining {remaining} · {windows} windows',
       accountPointsLine: 'Points/skills: {points}',
@@ -348,8 +460,29 @@ window.__ModuleLoader__.load({
       badgeActive: { padding: '2px 8px', borderRadius: 999, background: '#dafbe1', color: '#116329', fontSize: 12, fontWeight: 600 },
       muted: { color: '#57606a', fontSize: 12 },
       card: { border: '1px solid #d0d7de', borderRadius: 8, padding: 12, display: 'flex', flexDirection: 'column', gap: 8 },
-      accountCard: { border: '1px solid #d0d7de', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
-      accountReadings: { display: 'flex', flexDirection: 'column', gap: 4 },
+      accountCard: { border: '1px solid #d0d7de', borderRadius: 10, padding: 14, display: 'flex', flexDirection: 'column', gap: 12, background: '#fff' },
+      accountCardActive: { border: '1px solid #54aeff', boxShadow: 'inset 3px 0 0 #0969da' },
+      accountHead: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between' },
+      accountIdentity: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center' },
+      accountId: { fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace', fontSize: 14, fontWeight: 650 },
+      chip: { padding: '2px 9px', borderRadius: 999, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' },
+      chipMuted: { padding: '2px 9px', borderRadius: 999, background: '#eaeef2', color: '#57606a', fontSize: 12 },
+      alertStrip: { padding: '8px 10px', borderRadius: 6, fontSize: 12, lineHeight: 1.5 },
+      metricGrid: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 10 },
+      metricTile: { border: '1px solid #d8dee4', borderRadius: 8, padding: '10px 12px', display: 'flex', flexDirection: 'column', gap: 3, minWidth: 0, background: '#f6f8fa' },
+      metricLabel: { color: '#57606a', fontSize: 12, fontWeight: 600 },
+      metricValue: { color: '#1f2328', fontSize: 24, lineHeight: 1.25, fontWeight: 700, overflowWrap: 'anywhere' },
+      metricValueMuted: { color: '#6e7781', fontSize: 16, lineHeight: 1.4, fontWeight: 600 },
+      metricHint: { color: '#57606a', fontSize: 12, lineHeight: 1.45 },
+      details: { borderTop: '1px solid #eaeef2', paddingTop: 8 },
+      detailsSummary: { cursor: 'pointer', color: '#57606a', fontSize: 12, fontWeight: 600 },
+      detailsBody: { display: 'flex', flexDirection: 'column', gap: 10, paddingTop: 8 },
+      detailsSection: { display: 'flex', flexDirection: 'column', gap: 3 },
+      detailsTitle: { color: '#1f2328', fontSize: 12, fontWeight: 650 },
+      actions: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', borderTop: '1px solid #eaeef2', paddingTop: 10 },
+      btnDanger: { padding: '5px 12px', border: '1px solid #ff8182', borderRadius: 6, background: '#fff', color: '#cf222e', cursor: 'pointer', fontSize: 13 },
+      summaryBar: { display: 'flex', flexWrap: 'wrap', gap: 8, alignItems: 'center', justifyContent: 'space-between', padding: '8px 10px', borderRadius: 8, background: '#f6f8fa', fontSize: 12 },
+      switchLabel: { display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer', fontSize: 13 },
       noteOk: { color: '#1a7f37', fontSize: 12 },
       noteErr: { color: '#cf222e', fontSize: 12 },
       tabs: { display: 'flex', flexWrap: 'wrap', gap: 4, borderBottom: '1px solid #d0d7de' },
@@ -365,6 +498,276 @@ window.__ModuleLoader__.load({
       warning: { color: '#9a6700', fontSize: 12 },
       code: { margin: 0, padding: 10, borderRadius: 6, background: '#f6f8fa', border: '1px solid #d0d7de', fontSize: 12, whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'ui-monospace, SFMono-Regular, Consolas, monospace' },
     }
+
+    const ACCOUNT_CSS = `
+.dbw-acc-root {
+  --dbw-surface: var(--dsw-alias-settings-card-fill, var(--dsw-alias-card-fill, #fffdfa));
+  --dbw-subtle: color-mix(in srgb, var(--dsw-alias-label-primary, #1d1c19) 4.5%, var(--dbw-surface));
+  --dbw-border: var(--dsw-alias-settings-card-stroke, var(--dsw-alias-border-l2, rgba(38, 35, 30, .11)));
+  --dbw-hairline: var(--dsw-alias-border-l1, rgba(38, 35, 30, .07));
+  --dbw-text: var(--dsw-alias-label-primary, #1d1c19);
+  --dbw-text-2: var(--dsw-alias-label-secondary, #65625b);
+  --dbw-text-3: color-mix(in srgb, var(--dsw-alias-label-tertiary, #8d8980) 72%, var(--dsw-alias-label-primary, #1d1c19));
+  --dbw-accent: color-mix(in srgb, var(--dsw-alias-state-business-primary, #4d6bfe) 88%, var(--dsw-alias-label-primary, #1d1c19));
+  --dbw-hover: var(--dsw-alias-interactive-bg-hover, rgba(38, 35, 30, .055));
+  --dbw-active: var(--dsw-alias-interactive-bg-active, rgba(38, 35, 30, .09));
+  --dbw-error: color-mix(in srgb, var(--dsw-alias-state-error-primary, #c9372c) 86%, var(--dsw-alias-label-primary, #1d1c19));
+  --dbw-warn: color-mix(in srgb, var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, #8f5b00)) 68%, var(--dsw-alias-label-primary, #1d1c19));
+  --dbw-success: var(--dsw-alias-state-success-primary, #16803c);
+  --dbw-radius: var(--dsw-radius-xl, 16px);
+  --dbw-radius-sm: var(--dsw-radius-md, 10px);
+  color: var(--dbw-text);
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  font-family: inherit;
+  line-height: 1.45;
+}
+.dbw-acc-root, .dbw-acc-root * { box-sizing: border-box; }
+.dbw-acc-root button { font-family: inherit; }
+.dbw-acc-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px;
+  border: 1px solid var(--dbw-border);
+  border-radius: var(--dbw-radius);
+  background: var(--dbw-surface);
+  box-shadow: 0 1px 2px rgba(24, 22, 18, .035);
+}
+.dbw-acc-panel-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dbw-acc-panel-title { font-size: 15px; font-weight: 650; letter-spacing: -0.005em; color: var(--dbw-text); }
+.dbw-acc-panel-count { font-size: 12px; color: var(--dbw-text-3); font-variant-numeric: tabular-nums; }
+.dbw-acc-panel-hint { margin: 0; font-size: 12.5px; line-height: 1.65; color: var(--dbw-text-2); max-width: 76ch; }
+.dbw-acc-login-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; }
+.dbw-acc-job { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dbw-text-2); }
+.dbw-acc-job::before { content: ''; width: 5px; height: 5px; border-radius: 50%; background: var(--dbw-accent); flex: none; }
+.dbw-acc-job.is-error { color: var(--dbw-error); }
+.dbw-acc-job.is-error::before { background: var(--dbw-error); }
+.dbw-acc-note {
+  display: flex; align-items: flex-start; gap: 8px;
+  padding: 10px 12px; border-radius: var(--dbw-radius-sm);
+  font-size: 12.5px; line-height: 1.55; overflow-wrap: anywhere;
+  color: var(--dbw-accent);
+  background: color-mix(in srgb, var(--dbw-accent) 7%, var(--dbw-surface));
+  border: 1px solid color-mix(in srgb, var(--dbw-accent) 16%, transparent);
+}
+.dbw-acc-note.is-error {
+  color: var(--dbw-error);
+  background: color-mix(in srgb, var(--dbw-error) 7%, var(--dbw-surface));
+  border-color: color-mix(in srgb, var(--dbw-error) 18%, transparent);
+}
+.dbw-acc-note svg { flex: none; margin-top: 2px; }
+.dbw-acc-pool { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.dbw-acc-pool-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 12px 24px; padding: 0 2px; }
+.dbw-acc-pool-heading { display: flex; flex-direction: column; gap: 5px; min-width: min(100%, 300px); flex: 1 1 320px; }
+.dbw-acc-pool-title-row { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
+.dbw-acc-pool-title { font-size: 16px; font-weight: 650; letter-spacing: -0.01em; color: var(--dbw-text); }
+.dbw-acc-pool-count { font-size: 12px; color: var(--dbw-text-3); font-variant-numeric: tabular-nums; }
+.dbw-acc-pool-hint { margin: 0; font-size: 12.5px; line-height: 1.6; color: var(--dbw-text-2); max-width: 68ch; }
+.dbw-acc-pool-controls { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px 16px; flex: 0 1 auto; }
+.dbw-acc-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 2px; }
+.dbw-acc-count { display: inline-flex; align-items: center; gap: 6px; padding: 3px 7px; border-radius: 999px; font-size: 12px; font-weight: 500; color: var(--dbw-text-2); white-space: nowrap; }
+.dbw-acc-count-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--dbw-tone, var(--dbw-text-3)); box-shadow: 0 0 0 3px color-mix(in srgb, var(--dbw-tone, var(--dbw-text-3)) 12%, transparent); flex: none; }
+.dbw-acc-count[data-kind="available"] { --dbw-tone: var(--dbw-success); }
+.dbw-acc-count[data-kind="attention"] { --dbw-tone: var(--dbw-error); }
+.dbw-acc-count[data-kind="cooling"] { --dbw-tone: var(--dbw-warn); }
+.dbw-acc-count[data-kind="disabled"] { --dbw-tone: var(--dbw-text-3); }
+.dbw-acc-count[data-zero="true"] { color: var(--dbw-text-3); }
+.dbw-acc-count[data-zero="true"] .dbw-acc-count-dot { box-shadow: none; opacity: .55; }
+.dbw-acc-switch-control {
+  display: inline-flex; align-items: center; gap: 8px;
+  margin: -4px -6px; padding: 4px 6px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--dbw-text-2);
+  font-family: inherit; font-size: 12.5px; font-weight: 500; line-height: 1.4; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+  -webkit-appearance: none; appearance: none;
+}
+.dbw-acc-switch {
+  position: relative; display: block; flex: none; width: 36px; height: 20px; border-radius: 999px;
+  background: var(--dsw-alias-border-l3, #d4cfc5);
+  transition: background-color 140ms ease;
+}
+.dbw-acc-switch::after {
+  content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
+  background: var(--dsw-static-neutral-00, #fff);
+  box-shadow: 0 1px 2px rgba(20, 18, 14, .18), 0 0 0 .5px rgba(20, 18, 14, .06);
+  transition: transform 140ms ease;
+}
+.dbw-acc-switch-control[aria-checked="true"] .dbw-acc-switch { background: var(--dsw-alias-button-primary-fill, var(--dbw-accent)); }
+.dbw-acc-switch-control[aria-checked="true"] .dbw-acc-switch::after { transform: translateX(16px); background: var(--dsw-alias-label-primary-foreground, var(--dsw-alias-bg-base, #fff)); }
+.dbw-acc-switch-control:hover:not(:disabled) { color: var(--dbw-text); }
+.dbw-acc-switch-control:hover:not(:disabled) .dbw-acc-switch { background: color-mix(in srgb, var(--dsw-alias-border-l4, #b9b3a8) 88%, var(--dbw-text)); }
+.dbw-acc-switch-control[aria-checked="true"]:hover:not(:disabled) .dbw-acc-switch { background: var(--dsw-alias-button-primary-hover, var(--dbw-accent)); }
+.dbw-acc-switch-control:active:not(:disabled) { background: var(--dbw-hover); }
+.dbw-acc-switch-control:disabled { opacity: .5; cursor: default; }
+.dbw-acc-switch-control:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
+.dbw-acc-empty { padding: 22px 18px; border: 1px dashed var(--dbw-border); border-radius: var(--dbw-radius); text-align: center; font-size: 13px; color: var(--dbw-text-3); }
+.dbw-acc-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 12px; align-items: stretch; }
+.dbw-acc-card {
+  position: relative; min-width: 0;
+  display: flex; flex-direction: column; gap: 12px;
+  padding: 16px;
+  border: 1px solid var(--dbw-border);
+  border-radius: var(--dbw-radius);
+  background: var(--dbw-surface);
+  box-shadow: 0 1px 2px rgba(24, 22, 18, .035), 0 10px 24px -22px rgba(24, 22, 18, .24);
+  transition: background-color 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}
+@media (hover: hover) {
+  .dbw-acc-card:hover { border-color: color-mix(in srgb, var(--dbw-text) 17%, var(--dbw-border)); box-shadow: 0 1px 2px rgba(24, 22, 18, .04), 0 12px 26px -20px rgba(24, 22, 18, .24); }
+}
+.dbw-acc-card[data-default="true"] {
+  background: color-mix(in srgb, var(--dbw-accent) 3%, var(--dbw-surface));
+  border-color: color-mix(in srgb, var(--dbw-accent) 26%, var(--dbw-border));
+}
+.dbw-acc-card[data-default="true"]::before {
+  content: ''; position: absolute; left: -1px; top: 20px; bottom: 20px; width: 3px;
+  border-radius: 0 3px 3px 0; background: var(--dbw-accent);
+}
+.dbw-acc-card[data-default="true"] .dbw-acc-avatar { color: var(--dbw-accent); background: color-mix(in srgb, var(--dbw-accent) 10%, var(--dbw-surface)); }
+.dbw-acc-card[data-status="disabled"] { background: color-mix(in srgb, var(--dbw-text) 2%, var(--dbw-surface)); }
+.dbw-acc-card[data-status="disabled"] .dbw-acc-avatar { opacity: .55; }
+.dbw-acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
+.dbw-acc-ident { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.dbw-acc-avatar {
+  flex: none; width: 36px; height: 36px; display: grid; place-items: center;
+  border-radius: 10px; color: var(--dbw-text-2); background: var(--dbw-subtle);
+}
+.dbw-acc-ident-text { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.dbw-acc-title { font-size: 14px; font-weight: 650; line-height: 1.4; color: var(--dbw-text); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbw-acc-source { font-size: 11.5px; line-height: 1.4; color: var(--dbw-text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dbw-acc-status {
+  --dbw-tone: var(--dbw-text-2);
+  flex: none; display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px 9px; border-radius: 999px; white-space: nowrap;
+  font-size: 11px; font-weight: 600; line-height: 1.55;
+  color: var(--dbw-tone);
+  background: color-mix(in srgb, var(--dbw-tone) 9%, var(--dbw-surface));
+  box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--dbw-tone) 16%, transparent);
+}
+.dbw-acc-status-dot { width: 6px; height: 6px; border-radius: 50%; background: currentColor; flex: none; }
+.dbw-acc-status[data-status="active"], .dbw-acc-status[data-status="renewing"] { --dbw-tone: var(--dbw-accent); }
+.dbw-acc-status[data-status="standby"] { --dbw-tone: var(--dbw-text-2); background: var(--dbw-subtle); box-shadow: none; }
+.dbw-acc-status[data-status="cooling"] { --dbw-tone: var(--dbw-warn); }
+.dbw-acc-status[data-status="login-invalid"], .dbw-acc-status[data-status="login-expired"] { --dbw-tone: var(--dbw-error); }
+.dbw-acc-status[data-status="disabled"], .dbw-acc-status[data-status="out-of-pool"] { --dbw-tone: var(--dbw-text-3); background: var(--dbw-subtle); box-shadow: none; }
+.dbw-acc-issue {
+  --dbw-tone: var(--dbw-warn);
+  display: flex; align-items: flex-start; gap: 7px;
+  padding: 8px 10px; border-radius: 9px;
+  font-size: 12px; line-height: 1.55; color: var(--dbw-tone);
+  background: color-mix(in srgb, var(--dbw-tone) 8%, transparent);
+  border: 1px solid color-mix(in srgb, var(--dbw-tone) 14%, transparent);
+  overflow-wrap: anywhere;
+}
+.dbw-acc-issue[data-tone="error"] { --dbw-tone: var(--dbw-error); }
+.dbw-acc-issue svg { flex: none; margin-top: 2px; }
+.dbw-acc-metrics {
+  display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  padding: 12px 0; border-top: 1px solid var(--dbw-hairline); border-bottom: 1px solid var(--dbw-hairline);
+}
+.dbw-acc-metric { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.dbw-acc-metric + .dbw-acc-metric { border-left: 1px solid var(--dbw-hairline); padding-left: 16px; margin-left: 4px; }
+.dbw-acc-metric-label { font-size: 11.5px; font-weight: 500; letter-spacing: .015em; color: var(--dbw-text-3); }
+.dbw-acc-metric-value { color: var(--dbw-text); overflow-wrap: anywhere; }
+.dbw-acc-metric--primary .dbw-acc-metric-value { font-size: 28px; line-height: 1.18; font-weight: 650; letter-spacing: -0.025em; font-variant-numeric: tabular-nums; }
+.dbw-acc-metric--secondary .dbw-acc-metric-value { font-size: 14px; line-height: 1.5; font-weight: 600; font-variant-numeric: tabular-nums; }
+.dbw-acc-metric.is-empty .dbw-acc-metric-value { font-size: 12.5px; line-height: 1.55; font-weight: 450; letter-spacing: 0; color: var(--dbw-text-3); font-variant-numeric: normal; }
+.dbw-acc-metric-time { font-size: 11px; line-height: 1.5; color: var(--dbw-text-3); font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+.dbw-acc-metric-error { display: flex; align-items: flex-start; gap: 5px; margin-top: 3px; font-size: 11.5px; line-height: 1.5; color: var(--dbw-error); overflow-wrap: anywhere; }
+.dbw-acc-metric-error svg { flex: none; margin-top: 1px; }
+.dbw-acc-details { min-width: 0; }
+.dbw-acc-details > summary {
+  display: inline-flex; align-items: center; gap: 3px;
+  width: auto; max-width: 100%; padding: 2px 4px 2px 0;
+  list-style: none; cursor: pointer; user-select: none;
+  font-size: 12px; font-weight: 500; color: var(--dbw-text-2); border-radius: 6px;
+  transition: color 120ms ease;
+}
+.dbw-acc-details > summary::-webkit-details-marker { display: none; }
+.dbw-acc-details > summary::marker { content: ''; }
+.dbw-acc-details > summary:hover { color: var(--dbw-text); }
+.dbw-acc-details > summary:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
+.dbw-acc-chevron { transition: transform 140ms ease; color: var(--dbw-text-3); }
+.dbw-acc-details[open] .dbw-acc-chevron { transform: rotate(180deg); }
+.dbw-acc-detail-body { display: flex; flex-direction: column; gap: 14px; padding: 10px 0 2px; }
+.dbw-acc-detail-section { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.dbw-acc-detail-title { font-size: 11.5px; font-weight: 600; color: var(--dbw-text-3); letter-spacing: .02em; }
+.dbw-acc-detail-list { display: flex; flex-direction: column; gap: 4px; font-size: 12px; line-height: 1.6; color: var(--dbw-text-2); }
+.dbw-acc-detail-line { overflow-wrap: anywhere; }
+.dbw-acc-detail-pairs { display: flex; flex-wrap: wrap; gap: 4px 20px; font-size: 12px; line-height: 1.6; color: var(--dbw-text-2); }
+.dbw-acc-window { display: flex; flex-direction: column; gap: 4px; padding: 9px 10px; border-radius: 9px; background: var(--dbw-subtle); }
+.dbw-acc-window-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 2px 12px; }
+.dbw-acc-window-name { font-size: 12.5px; font-weight: 600; color: var(--dbw-text); overflow-wrap: anywhere; }
+.dbw-acc-window-remaining { font-size: 12px; font-weight: 600; color: var(--dbw-text); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.dbw-acc-window-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 11.5px; line-height: 1.55; color: var(--dbw-text-3); font-variant-numeric: tabular-nums; }
+.dbw-acc-renewal-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; font-size: 12px; line-height: 1.55; color: var(--dbw-warn); overflow-wrap: anywhere; }
+.dbw-acc-renewal-note svg { flex: none; margin-top: 2px; }
+.dbw-acc-danger-zone { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; padding-top: 12px; border-top: 1px solid var(--dbw-hairline); }
+.dbw-acc-danger-zone > .dbw-acc-detail-title { color: var(--dbw-text-2); }
+.dbw-acc-danger-hint { margin: 0; font-size: 12px; line-height: 1.6; color: var(--dbw-text-3); overflow-wrap: anywhere; }
+.dbw-acc-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 4px; padding-top: 10px; border-top: 1px solid var(--dbw-hairline); margin-top: auto; }
+.dbw-acc-actions-inline { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.dbw-acc-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  height: 30px; padding: 0 9px; border: 0; border-radius: 8px;
+  background: transparent; color: var(--dbw-text-2);
+  font-size: 12px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  -webkit-appearance: none; appearance: none;
+}
+.dbw-acc-btn svg { flex: none; }
+@media (hover: hover) {
+  .dbw-acc-btn:hover:not(:disabled) { background: var(--dbw-hover); color: var(--dbw-text); }
+  .dbw-acc-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dbw-accent)); color: var(--dsw-alias-label-primary-foreground, #fff); }
+  .dbw-acc-btn-outline:hover:not(:disabled) { background: var(--dbw-hover); }
+  .dbw-acc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dbw-error) 9%, transparent); border-color: color-mix(in srgb, var(--dbw-error) 28%, transparent); }
+}
+.dbw-acc-btn:active:not(:disabled) { background: var(--dbw-active); color: var(--dbw-text); }
+.dbw-acc-btn-danger:active:not(:disabled) { color: var(--dbw-error); background: color-mix(in srgb, var(--dbw-error) 12%, transparent); }
+.dbw-acc-btn:disabled { opacity: .45; cursor: default; }
+.dbw-acc-btn:focus-visible, .dbw-acc-btn-primary:focus-visible, .dbw-acc-btn-outline:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
+.dbw-acc-btn-primary {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 15px; border: 0; border-radius: 9px;
+  background: var(--dsw-alias-button-primary-fill, var(--dbw-accent));
+  color: var(--dsw-alias-label-primary-foreground, #fff);
+  font-size: 13px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+  -webkit-appearance: none; appearance: none;
+}
+.dbw-acc-btn-primary:active:not(:disabled) { background: color-mix(in srgb, var(--dsw-alias-button-primary-fill, var(--dbw-accent)) 88%, #000); }
+.dbw-acc-btn-primary:disabled { opacity: .5; cursor: default; }
+.dbw-acc-btn-outline {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 14px; border: 1px solid var(--dbw-border); border-radius: 9px;
+  background: transparent; color: var(--dbw-text);
+  font-size: 13px; font-weight: 500; line-height: 1; white-space: nowrap; cursor: pointer;
+  transition: background-color 120ms ease, opacity 120ms ease;
+  -webkit-appearance: none; appearance: none;
+}
+.dbw-acc-btn-outline:active:not(:disabled) { background: var(--dbw-active); }
+.dbw-acc-btn-outline:disabled { opacity: .45; cursor: default; }
+.dbw-acc-btn-danger { height: 30px; border: 1px solid color-mix(in srgb, var(--dbw-error) 22%, transparent); color: var(--dbw-error); background: transparent; }
+.dbw-acc-btn-danger.is-armed { background: color-mix(in srgb, var(--dbw-error) 11%, transparent); border-color: color-mix(in srgb, var(--dbw-error) 34%, transparent); font-weight: 600; }
+.dbw-acc-spin { animation: dbw-acc-spin 850ms linear infinite; }
+@keyframes dbw-acc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+  .dbw-acc-root *, .dbw-acc-root *::before, .dbw-acc-root *::after { transition-duration: .01ms !important; }
+  .dbw-acc-spin { animation: none; }
+  .dbw-acc-chevron, .dbw-acc-switch::after { transition: none; }
+}
+@media (max-width: 460px) {
+  .dbw-acc-panel { padding: 16px; }
+  .dbw-acc-card { padding: 15px; }
+  .dbw-acc-metrics { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+  .dbw-acc-metric + .dbw-acc-metric { padding-left: 12px; margin-left: 0; }
+  .dbw-acc-metric--primary .dbw-acc-metric-value { font-size: 25px; }
+  .dbw-acc-actions { gap: 2px; }
+  .dbw-acc-btn { padding: 0 7px; }
+}
+`
 
     function request(path, t, method = 'GET', body) {
       const opts = { method, headers: {} }
@@ -395,15 +798,59 @@ window.__ModuleLoader__.load({
       return note ? h('div', { role: note.ok ? 'status' : 'alert', style: note.ok ? styles.noteOk : styles.noteErr }, note.msg) : null
     }
 
+    function AccountIcon({ name, size = 16, className }) {
+      const shapes = {
+        user: [['circle', { cx: 12, cy: 8, r: 4 }], ['path', { d: 'M4 21a8 8 0 0 1 16 0' }]],
+        web: [['circle', { cx: 12, cy: 12, r: 9 }], ['path', { d: 'M3 12h18' }], ['path', { d: 'M12 3c2.6 2.6 3.8 5.6 3.8 9s-1.2 6.4-3.8 9c-2.6-2.6-3.8-5.6-3.8-9S9.4 5.6 12 3Z' }]],
+        desktop: [['rect', { x: 3, y: 4, width: 18, height: 12, rx: 2 }], ['path', { d: 'M8 20h8' }], ['path', { d: 'M12 16v4' }]],
+        refresh: [['path', { d: 'M20 11a8 8 0 1 0-2.34 5.66' }], ['path', { d: 'M20 4v7h-7' }]],
+        check: [['path', { d: 'M20 6 9 17l-5-5' }]],
+        chevron: [['path', { d: 'm6 9 6 6 6-6' }]],
+        warning: [['path', { d: 'm10.3 3.9-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.7-3.1l-8-14a2 2 0 0 0-3.4 0Z' }], ['path', { d: 'M12 9v4' }], ['path', { d: 'M12 17h.01' }]],
+        trash: [['path', { d: 'M3 6h18' }], ['path', { d: 'M8 6V4h8v2' }], ['path', { d: 'M19 6l-1 14H6L5 6' }], ['path', { d: 'M10 11v5' }], ['path', { d: 'M14 11v5' }]],
+      }
+      return h('svg', {
+        viewBox: '0 0 24 24', width: size, height: size, fill: 'none', stroke: 'currentColor', strokeWidth: 1.8,
+        strokeLinecap: 'round', strokeLinejoin: 'round', 'aria-hidden': 'true', focusable: 'false', className: className || undefined,
+      }, (shapes[name] || shapes.user).map(([tag, attrs], index) => h(tag, { key: index, ...attrs })))
+    }
+
     function AccountTab({ t }) {
       const [status, setStatus] = React.useState(null)
-      const [busy, setBusy] = React.useState('')
+      const [busyKeys, setBusyKeys] = React.useState(() => new Set())
       const [note, setNote] = React.useState(null)
       const [authJob, setAuthJob] = React.useState({ status: 'idle', error: '' })
+      const [confirmRemove, setConfirmRemove] = React.useState('')
       const pollRef = React.useRef(null)
+      const busyRef = React.useRef(new Set())
+      const statusSeqRef = React.useRef(0)
+
+      // Each control owns only its operation key. Different buttons can be busy
+      // at the same time without toggling the visual state of unrelated controls.
+      const isBusy = (key) => busyKeys.has(key)
+      const beginBusy = (key) => {
+        if (busyRef.current.has(key)) return false
+        const next = new Set(busyRef.current)
+        next.add(key)
+        busyRef.current = next
+        setBusyKeys(next)
+        return true
+      }
+      const endBusy = (key) => {
+        if (!busyRef.current.has(key)) return
+        const next = new Set(busyRef.current)
+        next.delete(key)
+        busyRef.current = next
+        setBusyKeys(next)
+      }
 
       const refreshStatus = React.useCallback(() => {
-        request('/status', t).then(setStatus)
+        const seq = ++statusSeqRef.current
+        request('/status', t).then((res) => {
+          // Concurrent refreshes can finish out of order; only the newest
+          // status request may publish a snapshot.
+          if (seq === statusSeqRef.current) setStatus(res)
+        })
       }, [])
 
       React.useEffect(() => { refreshStatus() }, [refreshStatus])
@@ -415,22 +862,22 @@ window.__ModuleLoader__.load({
       const say = (ok, msg) => setNote({ ok, msg })
 
       const startBrowserLogin = () => {
+        if (!beginBusy('browser-login')) return
         stopPolling()
-        setBusy('browser-login')
         say(true, t('startingBrowserLogin'))
         request('/auth/browser/start', t, 'POST', {}).then((res) => {
-          if (res && res.ok === false) { setBusy(''); say(false, String(res.error || t('startFailed'))); return }
+          if (res && res.ok === false) { endBusy('browser-login'); say(false, String(res.error || t('startFailed'))); return }
           setAuthJob(res.job || { status: 'waiting' })
           pollRef.current = setInterval(() => {
             request('/auth/browser/status', t).then((st) => {
               const job = (st && st.job) || { status: 'idle' }
               setAuthJob(job)
               if (job.status === 'done') {
-                stopPolling(); setBusy(''); say(true, t('loginOk')); refreshStatus()
+                stopPolling(); endBusy('browser-login'); say(true, t('loginOk')); refreshStatus()
               } else if (job.status === 'error') {
-                stopPolling(); setBusy(''); say(false, String(job.error || t('loginFailed')))
+                stopPolling(); endBusy('browser-login'); say(false, String(job.error || t('loginFailed')))
               } else if (job.status === 'idle') {
-                stopPolling(); setBusy('')
+                stopPolling(); endBusy('browser-login')
               }
             })
           }, 1500)
@@ -439,32 +886,46 @@ window.__ModuleLoader__.load({
 
       const cancelBrowserLogin = () => {
         stopPolling()
-        request('/auth/browser/cancel', t, 'POST', {}).then(() => { setBusy(''); setAuthJob({ status: 'idle', error: '' }); say(true, t('cancelled')) })
+        request('/auth/browser/cancel', t, 'POST', {}).then(() => { endBusy('browser-login'); setAuthJob({ status: 'idle', error: '' }); say(true, t('cancelled')) })
       }
 
       const importExisting = () => {
-        setBusy('import'); say(true, t('importingExisting'))
+        if (!beginBusy('import')) return
+        say(true, t('importingExisting'))
         request('/auth/import-existing', t, 'POST', {}).then((res) => {
-          setBusy('')
+          endBusy('import')
           if (!res || res.ok === false) say(false, String((res && res.error) || t('importFailed')))
           else { say(true, t('importedAccount', { id: String(res.accountId || '').slice(0, 8) })); refreshStatus() }
         })
       }
 
       const switchAccount = (id) => {
-        setBusy('switch')
-        request('/account/active', t, 'POST', { id }).then((res) => { setBusy(''); if (res && res.ok === false) say(false, String(res.error || t('switchFailed'))); else { say(true, t('switched')); refreshStatus() } })
+        const key = 'switch:' + id
+        if (!beginBusy(key)) return
+        request('/account/active', t, 'POST', { id }).then((res) => { endBusy(key); if (res && res.ok === false) say(false, String(res.error || t('switchFailed'))); else { say(true, t('switched')); refreshStatus() } })
       }
 
       const removeAccount = (id) => {
-        setBusy('remove')
-        request('/accounts', t, 'DELETE', { id }).then((res) => { setBusy(''); if (res && res.ok === false) say(false, String(res.error || t('removeFailed'))); else { say(true, t('removed')); refreshStatus() } })
+        const key = 'remove:' + id
+        if (!beginBusy(key)) return
+        request('/accounts', t, 'DELETE', { id }).then((res) => { endBusy(key); setConfirmRemove(''); if (res && res.ok === false) say(false, String(res.error || t('removeFailed'))); else { say(true, t('removed')); refreshStatus() } })
+      }
+
+      const toggleAutoSwitch = (enabled) => {
+        if (!beginBusy('pool')) return
+        request('/pool/auto-switch', t, 'POST', { enabled }).then((res) => {
+          endBusy('pool')
+          if (res && res.ok === false) say(false, String(res.error || t('operationFailed')))
+          else say(true, t('done'))
+          refreshStatus()
+        })
       }
 
       const run = (kind, action) => {
-        setBusy(kind); say(true, t('processing'))
+        if (!beginBusy(kind)) return
+        say(true, t('processing'))
         action().then((res) => {
-          setBusy('')
+          endBusy(kind)
           if (res && res.ok === false) say(false, String(res.error || t('operationFailed')))
           else say(true, t('done'))
           refreshStatus()
@@ -479,104 +940,270 @@ window.__ModuleLoader__.load({
         try { return new Date(Number(at)).toLocaleString() } catch { return String(at) }
       }
       const formatAmount = (value) => isNumber(value) ? Number(value).toLocaleString('en-US', { maximumFractionDigits: 20 }) : ''
-      const readSuffix = (snap) => {
-        const time = snap && snap.at ? formatReadingTime(snap.at) : ''
-        return time ? ' · ' + t('readingUpdatedAt', { time }) : ''
+      const formatDuration = (ms) => {
+        const totalMinutes = Math.max(1, Math.ceil(Math.max(0, Number(ms) || 0) / 60000))
+        if (totalMinutes < 60) return t('durationMinutes', { minutes: totalMinutes })
+        return t('durationHoursMinutes', { hours: Math.floor(totalMinutes / 60), minutes: totalMinutes % 60 })
       }
       const errorLine = (snap) => snap && snap.error
-        ? h('div', { key: 'error', role: 'status', style: styles.warning }, '⚠ ' + t('readingFailed', { error: String(snap.error).slice(0, 160) }))
+        ? h('div', { key: 'error', role: 'status', className: 'dbw-acc-metric-error' },
+            h(AccountIcon, { name: 'warning', size: 13 }),
+            h('span', null, t('readingFailed', { error: String(snap.error).slice(0, 160) })))
         : null
-      const quotaWindowLine = (window) => {
-        const parts = []
-        if (isNumber(window.remaining)) parts.push(t('quotaWindowRemaining', { value: formatAmount(window.remaining) }))
-        if (isNumber(window.total)) parts.push(t('quotaWindowTotal', { value: formatAmount(window.total) }))
-        if (isNumber(window.used)) parts.push(t('quotaWindowUsed', { value: formatAmount(window.used) }))
-        if (isNumber(window.percent)) parts.push(t('quotaWindowPercent', { value: formatAmount(window.percent) }))
+      const quotaWindowView = (window) => {
+        const name = String(window.name || t('quotaWindowUnnamed'))
+        const remaining = isNumber(window.remaining) ? t('quotaWindowRemaining', { value: formatAmount(window.remaining) }) : ''
+        const meta = []
+        if (isNumber(window.total)) meta.push(t('quotaWindowTotal', { value: formatAmount(window.total) }))
+        if (isNumber(window.used)) meta.push(t('quotaWindowUsed', { value: formatAmount(window.used) }))
+        if (isNumber(window.percent)) meta.push(t('quotaWindowPercent', { value: formatAmount(window.percent) }))
         const expiry = isNumber(window.endTime) && Number(window.endTime) > 0 ? formatReadingTime(Number(window.endTime)) : ''
-        if (expiry) parts.push(t('quotaWindowExpires', { time: expiry }))
-        return String(window.name || t('quotaWindowUnnamed')) + ': ' + (parts.length ? parts.join(' · ') : t('quotaWindowNoValues'))
+        if (expiry) meta.push(t('quotaWindowExpires', { time: expiry }))
+        if (!remaining && !meta.length) meta.push(t('quotaWindowNoValues'))
+        return { name, remaining, meta }
       }
-      const quotaReadingLines = (snap) => {
-        const quota = snap && snap.value
-        const error = errorLine(snap)
-        if (!quota || typeof quota !== 'object') {
-          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('quotaNotFetched')), error]
-        }
-        const windows = Array.isArray(quota.windows) ? quota.windows : []
-        let remaining = isNumber(quota.remainingAmount) ? Number(quota.remainingAmount) : null
-        if (remaining === null && windows.length === 1 && isNumber(windows[0].remaining)) remaining = Number(windows[0].remaining)
-        const main = t('remainingQuota', { remaining: remaining === null ? t('quotaUpstreamMissing') : formatAmount(remaining) }) + readSuffix(snap)
-        const out = [h('div', { key: 'value', style: styles.muted }, main)]
-        if (windows.length) {
-          out.push(h('div', { key: 'windows-title', style: styles.muted }, t('quotaWindowTitle', { count: windows.length })))
-          windows.forEach((window, index) => out.push(h('div', { key: 'window-' + index, style: { ...styles.muted, paddingLeft: 10 } }, quotaWindowLine(window))))
-        }
-        if (error) out.push(error)
-        return out
+      const sourceLabel = (source) => source === 'web' ? t('accountSourceWeb') : source === 'desktop' ? t('accountSourceDesktop') : t('accountSourceUnknown')
+      const codeOf = (a) => String(a.status && a.status.code || (a.disabled ? 'disabled' : a.cooldown ? 'cooling' : a.active ? 'active' : 'standby'))
+      const statusView = (code) => {
+        if (code === 'active') return { label: t('accountDefault') }
+        if (code === 'standby') return { label: t('accountStandby') }
+        if (code === 'cooling') return { label: t('statusCooling') }
+        if (code === 'renewing') return { label: t('statusRenewing') }
+        if (code === 'login-invalid') return { label: t('statusLoginInvalid') }
+        if (code === 'login-expired') return { label: t('statusLoginExpired') }
+        if (code === 'disabled') return { label: t('statusDisabled') }
+        return { label: t('statusOutOfPool') }
       }
-      const pointsReadingLines = (snap) => {
-        const points = snap && snap.value
-        const error = errorLine(snap)
-        if (!points || typeof points !== 'object') {
-          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('pointsNotFetched')), error]
+      const cooldownReason = (kind) => kind === 'risk' ? t('cooldownRisk') : kind === 'rate-limit' ? t('cooldownRateLimit') : kind === 'challenge' ? t('cooldownChallenge') : t('cooldownGeneric')
+      const issueOf = (a, code, login) => {
+        if (code === 'cooling' && a.cooldown) {
+          const ms = Number(a.cooldown.remainingMs) || Math.max(0, Number(a.cooldown.until || 0) - Date.now())
+          return { tone: 'warn', text: t('cooldownHint', { reason: cooldownReason(a.cooldown.kind), time: formatDuration(ms) }) }
         }
-        let pointCount = null
-        let connectorCount = null
-        if (points.available !== false) {
-          const hasCount = (name) => Object.prototype.hasOwnProperty.call(points, name)
-          pointCount = hasCount('pointsCount') ? (isNumber(points.pointsCount) ? Number(points.pointsCount) : null) : (Array.isArray(points.points) ? points.points.length : null)
-          connectorCount = hasCount('connectorsCount') ? (isNumber(points.connectorsCount) ? Number(points.connectorsCount) : null) : (Array.isArray(points.connectors) ? points.connectors.length : null)
+        if (login && (login.state === 'rejected' || login.state === 'expired')) {
+          if (login.reasonCode === 'cookie_removed') return { tone: 'error', text: t('loginExpiredByServer') }
+          if (login.reasonCode === 'identity_changed') return { tone: 'error', text: t('loginIdentityChanged') }
+          return { tone: 'error', text: login.state === 'expired' ? t('loginExpiredHint') : t('loginInvalidHint') }
         }
-        const main = [
-          pointCount === null ? t('pointsRecordsMissing') : t('pointsRecordsOnly', { value: formatAmount(pointCount) }),
-          connectorCount === null ? t('skillsConnectorsMissing') : t('skillsConnectorsOnly', { value: formatAmount(connectorCount) }),
-        ].join(' · ') + readSuffix(snap)
-        return [h('div', { key: 'value', style: styles.muted }, main), error]
+        return null
       }
+      const renewalIssue = (login) => {
+        const reason = login && login.reasonCode
+        if (reason === 'browser_unavailable') return t('renewBrowserUnavailable')
+        if (reason === 'browser_logged_out') return t('renewBrowserLoggedOut')
+        if (reason === 'browser_account_mismatch') return t('renewBrowserMismatch')
+        if (reason === 'rotation_conflict') return t('renewRotationConflict')
+        return ''
+      }
+      const jobFailed = Boolean(authJob && !['idle', 'waiting', 'capturing', 'done'].includes(authJob.status))
       const jobLine = authJob && authJob.status !== 'idle'
-        ? h('div', { style: styles.muted }, authJob.status === 'waiting' ? t('jobWaiting') : authJob.status === 'capturing' ? t('jobCapturing') : authJob.status === 'done' ? t('jobDone') : (authJob.error || t('loginFailed')))
+        ? h('div', { role: jobFailed ? 'alert' : 'status', className: 'dbw-acc-job' + (jobFailed ? ' is-error' : '') }, authJob.status === 'waiting' ? t('jobWaiting') : authJob.status === 'capturing' ? t('jobCapturing') : authJob.status === 'done' ? t('jobDone') : (authJob.error || t('loginFailed')))
         : null
-
-      return h('div', { style: styles.panel },
-        h(Note, { note }),
-        h('div', { style: styles.card },
-          h('div', { style: styles.row }, h('strong', null, t('loginTitle'))),
-          h('div', { style: styles.muted }, t('loginHint')),
-          h('div', { style: styles.row },
-            h('button', { type: 'button', style: styles.btnPrimary, disabled: busy !== '', onClick: startBrowserLogin }, busy === 'browser-login' ? t('browserLoginWaiting') : t('browserLogin')),
-            busy === 'browser-login' ? h('button', { type: 'button', style: styles.btn, onClick: cancelBrowserLogin }, t('cancelWaiting')) : null,
-            h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: importExisting }, busy === 'import' ? t('importing') : t('importExisting'))
+      const counts = { available: 0, attention: 0, cooling: 0, disabled: 0 }
+      for (const a of pool) {
+        const code = codeOf(a)
+        if (code === 'disabled') counts.disabled += 1
+        else if (code === 'cooling') counts.cooling += 1
+        else if (code === 'login-invalid' || code === 'login-expired' || code === 'out-of-pool') counts.attention += 1
+        else counts.available += 1
+      }
+      const autoSwitch = status.poolEnabled !== false
+      const accountNote = note
+        ? h('div', { role: note.ok ? 'status' : 'alert', className: 'dbw-acc-note' + (note.ok ? '' : ' is-error') },
+            h(AccountIcon, { name: note.ok ? 'check' : 'warning', size: 15 }),
+            h('span', null, note.msg))
+        : null
+      const summaryItems = [
+        { kind: 'available', count: counts.available, key: 'summaryAvailable' },
+        { kind: 'attention', count: counts.attention, key: 'summaryAttention' },
+        { kind: 'cooling', count: counts.cooling, key: 'summaryCooling' },
+        { kind: 'disabled', count: counts.disabled, key: 'summaryDisabled' },
+      ]
+      return h('div', { className: 'dbw-acc-root' },
+        h('style', { key: 'account-style' }, ACCOUNT_CSS),
+        accountNote,
+        h('section', { className: 'dbw-acc-panel dbw-acc-login', 'aria-label': t('loginTitle') },
+          h('div', { className: 'dbw-acc-panel-head' }, h('div', { className: 'dbw-acc-panel-title' }, t('loginTitle'))),
+          h('p', { className: 'dbw-acc-panel-hint' }, t('loginHint')),
+          h('div', { className: 'dbw-acc-login-actions' },
+            h('button', { type: 'button', className: 'dbw-acc-btn-primary', disabled: isBusy('browser-login'), 'aria-busy': isBusy('browser-login') ? 'true' : undefined, onClick: startBrowserLogin }, isBusy('browser-login') ? t('browserLoginWaiting') : t('browserLogin')),
+            isBusy('browser-login') ? h('button', { type: 'button', className: 'dbw-acc-btn-outline', onClick: cancelBrowserLogin }, t('cancelWaiting')) : null,
+            h('button', { type: 'button', className: 'dbw-acc-btn-outline', disabled: isBusy('import'), 'aria-busy': isBusy('import') ? 'true' : undefined, onClick: importExisting }, isBusy('import') ? t('importing') : t('importExisting'))
           ),
           jobLine
         ),
-        h('div', { style: styles.card },
-          h('div', { style: styles.row }, h('strong', null, t('poolTitle')), h('span', { style: styles.muted }, t('poolCount', { count: pool.length }))),
+        h('section', { className: 'dbw-acc-pool', 'aria-label': t('poolTitle') },
+          h('div', { className: 'dbw-acc-pool-head' },
+            h('div', { className: 'dbw-acc-pool-heading' },
+              h('div', { className: 'dbw-acc-pool-title-row' },
+                h('strong', { className: 'dbw-acc-pool-title' }, t('poolTitle')),
+                h('span', { className: 'dbw-acc-pool-count' }, t('poolCount', { count: pool.length }))
+              ),
+              h('p', { className: 'dbw-acc-pool-hint' }, t('poolAutoSwitchHint'))
+            ),
+            pool.length ? h('div', { className: 'dbw-acc-pool-controls' },
+              h('div', { className: 'dbw-acc-summary', role: 'group', 'aria-label': t('poolSummary', counts) },
+                summaryItems.map((item) => h('span', {
+                  key: item.kind, className: 'dbw-acc-count', 'data-kind': item.kind, 'data-zero': item.count === 0 ? 'true' : undefined,
+                },
+                  h('span', { className: 'dbw-acc-count-dot', 'aria-hidden': 'true' }),
+                  h('span', null, t(item.key, { count: item.count }))
+                ))
+              ),
+              h('button', {
+                type: 'button', role: 'switch', className: 'dbw-acc-switch-control', 'aria-checked': autoSwitch ? 'true' : 'false',
+                disabled: isBusy('pool'), 'aria-busy': isBusy('pool') ? 'true' : undefined, onClick: () => toggleAutoSwitch(!autoSwitch),
+              },
+                h('span', { className: 'dbw-acc-switch', 'aria-hidden': 'true' }),
+                h('span', null, t('poolAutoSwitch') + ' · ' + t(autoSwitch ? 'poolAutoSwitchOn' : 'poolAutoSwitchOff'))
+              )
+            ) : null
+          ),
           pool.length === 0
-            ? h('div', { style: styles.muted }, t('poolEmpty'))
-            : pool.map((a, i) => {
+            ? h('div', { className: 'dbw-acc-empty' }, t('poolEmpty'))
+            : h('div', { className: 'dbw-acc-grid' }, pool.map((a, i) => {
                 const rowReadings = a.readings || {}
                 const quotaSnap = rowReadings.quota || null
                 const pointsSnap = rowReadings.points || null
                 const shortId = String(a.id || '').slice(0, 8)
+                const code = codeOf(a)
+                const chip = statusView(code)
+                const login = a.login || null
+                const issue = issueOf(a, code, login)
                 const quotaBusyKey = 'quota:' + a.id
                 const pointsBusyKey = 'points:' + a.id
-                return h('div', { key: a.id || i, style: styles.accountCard },
-                  h('div', { style: styles.row },
-                    a.active ? h('span', { style: styles.badgeActive }, t('currentAccount')) : null,
-                    h('span', { style: styles.badge }, shortId + ' · ' + (a.source || 'unknown') + (a.disabled ? t('accountDisabled') : '') + (a.cooldown ? t('accountCooling') : '')),
-                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => switchAccount(a.id) }, t('setActive')),
-                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => removeAccount(a.id) }, t('remove'))
+                const switchBusyKey = 'switch:' + a.id
+                const removeBusyKey = 'remove:' + a.id
+                const quota = quotaSnap && quotaSnap.value && typeof quotaSnap.value === 'object' ? quotaSnap.value : null
+                const windows = quota && Array.isArray(quota.windows) ? quota.windows : []
+                let remaining = quota && isNumber(quota.remainingAmount) ? Number(quota.remainingAmount) : null
+                if (remaining === null && windows.length === 1 && isNumber(windows[0].remaining)) remaining = Number(windows[0].remaining)
+                const quotaValue = quota ? (remaining === null ? t('missingShort') : formatAmount(remaining)) : (quotaSnap && quotaSnap.error ? t('readingUnavailable') : t('notFetchedShort'))
+                const quotaMuted = !quota || remaining === null
+                const quotaReadAt = quotaSnap && quotaSnap.at ? t('readingUpdatedAt', { time: formatReadingTime(quotaSnap.at) }) : ''
+                const points = pointsSnap && pointsSnap.value && typeof pointsSnap.value === 'object' ? pointsSnap.value : null
+                let pointCount = null
+                let connectorCount = null
+                if (points && points.available !== false) {
+                  const hasCount = (name) => Object.prototype.hasOwnProperty.call(points, name)
+                  pointCount = hasCount('pointsCount') ? (isNumber(points.pointsCount) ? Number(points.pointsCount) : null) : (Array.isArray(points.points) ? points.points.length : null)
+                  connectorCount = hasCount('connectorsCount') ? (isNumber(points.connectorsCount) ? Number(points.connectorsCount) : null) : (Array.isArray(points.connectors) ? points.connectors.length : null)
+                }
+                const pointsValue = points
+                  ? (pointCount === null && connectorCount === null ? t('missingShort') : t('metricPointsShort', {
+                      points: pointCount === null ? t('missingShort') : formatAmount(pointCount),
+                      connectors: connectorCount === null ? t('missingShort') : formatAmount(connectorCount),
+                    }))
+                  : (pointsSnap && pointsSnap.error ? t('readingUnavailable') : t('notFetchedShort'))
+                const pointsMuted = !points || (pointCount === null && connectorCount === null)
+                const pointsReadAt = pointsSnap && pointsSnap.at ? t('readingUpdatedAt', { time: formatReadingTime(pointsSnap.at) }) : ''
+                const metric = (key, label, value, muted, hint, snap) => h('div', {
+                  key, className: 'dbw-acc-metric dbw-acc-metric--' + (key === 'quota' ? 'primary' : 'secondary') + (muted ? ' is-empty' : ''), 'data-metric': key,
+                },
+                  h('div', { className: 'dbw-acc-metric-label' }, label),
+                  h('div', { className: 'dbw-acc-metric-value' }, value),
+                  hint ? h('div', { className: 'dbw-acc-metric-time' }, hint) : null,
+                  errorLine(snap)
+                )
+                const detailBlocks = []
+                if (quota) {
+                  const block = [h('div', { key: 'quota-title', className: 'dbw-acc-detail-title' }, t('detailsQuotaTitle', { count: windows.length }))]
+                  if (windows.length) {
+                    block.push(h('div', { key: 'quota-windows', className: 'dbw-acc-detail-list' }, windows.map((window, index) => {
+                      const view = quotaWindowView(window)
+                      return h('div', { key: 'window-' + index, className: 'dbw-acc-window' },
+                        h('div', { className: 'dbw-acc-window-head' },
+                          h('span', { className: 'dbw-acc-window-name' }, view.name),
+                          view.remaining ? h('span', { className: 'dbw-acc-window-remaining' }, view.remaining) : null
+                        ),
+                        view.meta.length ? h('div', { className: 'dbw-acc-window-meta' }, view.meta.map((part, partIndex) => h('span', { key: partIndex }, part))) : null
+                      )
+                    })))
+                  }
+                  detailBlocks.push(h('div', { key: 'quota-details', className: 'dbw-acc-detail-section' }, block))
+                }
+                if (points) {
+                  const parts = []
+                  if (points.available === false) parts.push(t('pointsUpstreamMissing'))
+                  else {
+                    parts.push(pointCount === null ? t('pointsRecordsMissing') : t('pointsRecordsOnly', { value: formatAmount(pointCount) }))
+                    parts.push(connectorCount === null ? t('skillsConnectorsMissing') : t('skillsConnectorsOnly', { value: formatAmount(connectorCount) }))
+                  }
+                  detailBlocks.push(h('div', { key: 'points-details', className: 'dbw-acc-detail-section' },
+                    h('div', { className: 'dbw-acc-detail-title' }, t('detailsPointsTitle')),
+                    h('div', { className: 'dbw-acc-detail-pairs' }, parts.map((part, index) => h('span', { key: index, className: 'dbw-acc-detail-line' }, part)))
+                  ))
+                }
+                if (login) {
+                  const loginLines = [t(login.proactive ? 'loginProactive' : 'loginRotationOnly')]
+                  loginLines.push(isNumber(login.expiresAt) && Number(login.expiresAt) > 0 ? t('loginExpiresAt', { time: formatReadingTime(Number(login.expiresAt)) }) : t('loginExpiryUnknown'))
+                  if (login.lastVerifiedAt) loginLines.push(t('loginLastVerified', { time: formatReadingTime(login.lastVerifiedAt) }))
+                  if (login.lastRenewedAt) loginLines.push(t('loginLastRenewed', { time: formatReadingTime(login.lastRenewedAt) }))
+                  const renewalNote = renewalIssue(login)
+                  detailBlocks.push(h('div', { key: 'login-details', className: 'dbw-acc-detail-section' },
+                    h('div', { className: 'dbw-acc-detail-title' }, t('loginDetailsTitle')),
+                    h('div', { className: 'dbw-acc-detail-list' }, loginLines.map((line, index) => h('div', { key: 'login-' + index, className: 'dbw-acc-detail-line' }, line))),
+                    renewalNote ? h('div', { key: 'login-renewal-issue', className: 'dbw-acc-renewal-note', role: 'status' }, h(AccountIcon, { name: 'warning', size: 14 }), h('span', null, t('loginRenewalIssue', { reason: renewalNote }))) : null
+                  ))
+                }
+                const removeArmed = confirmRemove === a.id
+                detailBlocks.push(h('div', { key: 'remove-details', className: 'dbw-acc-danger-zone', role: 'group', 'aria-label': t('detailsRemoveTitle') },
+                  h('div', { className: 'dbw-acc-detail-title' }, t('detailsRemoveTitle')),
+                  h('p', { className: 'dbw-acc-danger-hint' }, t('removeHint')),
+                  h('div', { className: 'dbw-acc-actions-inline' },
+                    h('button', {
+                      type: 'button', className: 'dbw-acc-btn dbw-acc-btn-danger' + (removeArmed ? ' is-armed' : ''), disabled: isBusy(removeBusyKey), 'aria-busy': isBusy(removeBusyKey) ? 'true' : undefined,
+                      'aria-label': (removeArmed ? t('confirmRemove') : t('remove')) + ' · ' + shortId,
+                      onClick: () => removeArmed ? removeAccount(a.id) : setConfirmRemove(a.id),
+                    }, h(AccountIcon, { name: 'trash', size: 14 }), h('span', null, removeArmed ? t('confirmRemove') : t('remove')))
+                  )
+                ))
+                const quotaBusy = isBusy(quotaBusyKey)
+                const pointsBusy = isBusy(pointsBusyKey)
+                const switchBusy = isBusy(switchBusyKey)
+                const titleText = t('accountTitle') + ' · ' + shortId
+                return h('article', { key: a.id || i, className: 'dbw-acc-card', 'data-status': code, 'data-default': a.active ? 'true' : 'false', 'aria-label': titleText },
+                  h('header', { className: 'dbw-acc-head' },
+                    h('div', { className: 'dbw-acc-ident' },
+                      h('span', { className: 'dbw-acc-avatar' }, h(AccountIcon, { name: a.source === 'web' ? 'web' : a.source === 'desktop' ? 'desktop' : 'user', size: 18 })),
+                      h('div', { className: 'dbw-acc-ident-text' },
+                        h('span', { className: 'dbw-acc-title', title: titleText }, titleText),
+                        h('span', { className: 'dbw-acc-source' }, sourceLabel(a.source))
+                      )
+                    ),
+                    h('span', { className: 'dbw-acc-status', 'data-status': code },
+                      h('span', { className: 'dbw-acc-status-dot', 'aria-hidden': 'true' }),
+                      chip.label
+                    )
                   ),
-                  h('div', { style: styles.accountReadings, role: 'group', 'aria-label': shortId + ' · ' + t('quotaTitle') },
-                    quotaReadingLines(quotaSnap),
-                    pointsReadingLines(pointsSnap)
+                  issue ? h('div', { role: 'status', className: 'dbw-acc-issue', 'data-tone': issue.tone }, h(AccountIcon, { name: 'warning', size: 14 }), h('span', null, issue.text)) : null,
+                  h('div', { className: 'dbw-acc-metrics', role: 'group', 'aria-label': shortId + ' · ' + t('quotaTitle') },
+                    metric('quota', t('metricQuota'), quotaValue, quotaMuted, quotaReadAt, quotaSnap),
+                    metric('points', t('metricPoints'), pointsValue, pointsMuted, pointsReadAt, pointsSnap)
                   ),
-                  h('div', { style: styles.row },
-                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run(quotaBusyKey, () => request('/readings/quota', t, 'POST', { force: true, accountId: a.id })) }, busy === quotaBusyKey ? t('refreshing') : t('refreshQuota')),
-                    h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run(pointsBusyKey, () => request('/readings/points', t, 'POST', { force: true, accountId: a.id })) }, busy === pointsBusyKey ? t('refreshing') : t('refreshPoints'))
+                  h('details', { className: 'dbw-acc-details' },
+                    h('summary', null,
+                      h('span', null, t('detailsMore')),
+                      h(AccountIcon, { name: 'chevron', size: 15, className: 'dbw-acc-chevron' })
+                    ),
+                    h('div', { className: 'dbw-acc-detail-body' }, detailBlocks)
+                  ),
+                  h('div', { className: 'dbw-acc-actions' },
+                    h('button', {
+                      type: 'button', className: 'dbw-acc-btn', disabled: quotaBusy, 'aria-busy': quotaBusy ? 'true' : undefined,
+                      'aria-label': t('refreshQuota') + ' · ' + shortId, onClick: () => run(quotaBusyKey, () => request('/readings/quota', t, 'POST', { force: true, accountId: a.id })),
+                    }, h(AccountIcon, { name: 'refresh', size: 14, className: quotaBusy ? 'dbw-acc-spin' : undefined }), h('span', null, quotaBusy ? t('refreshing') : t('refreshQuota'))),
+                    h('button', {
+                      type: 'button', className: 'dbw-acc-btn', disabled: pointsBusy, 'aria-busy': pointsBusy ? 'true' : undefined,
+                      'aria-label': t('refreshPoints') + ' · ' + shortId, onClick: () => run(pointsBusyKey, () => request('/readings/points', t, 'POST', { force: true, accountId: a.id })),
+                    }, h(AccountIcon, { name: 'refresh', size: 14, className: pointsBusy ? 'dbw-acc-spin' : undefined }), h('span', null, pointsBusy ? t('refreshing') : t('refreshPoints'))),
+                    !a.active && a.eligible === true ? h('button', {
+                      type: 'button', className: 'dbw-acc-btn', disabled: switchBusy, 'aria-busy': switchBusy ? 'true' : undefined,
+                      'aria-label': t('setActive') + ' · ' + shortId, onClick: () => switchAccount(a.id),
+                    }, h(AccountIcon, { name: 'check', size: 14 }), h('span', null, t('setActive'))) : null
                   )
                 )
-              })
+              }))
         )
       )
     }

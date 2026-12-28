@@ -13,7 +13,8 @@ import { createChannel } from './lib/channel.mjs'
 import { createCircuitBreaker } from './lib/circuit.mjs'
 import { captureFromBrowser, importExistingAccount, saveCapturedAccount, startLoginBrowser, waitForBrowserLogin } from './lib/capture.mjs'
 import { accountIdOf, validateIdentity } from './lib/identity.mjs'
-import { clearAllCooldowns, poolSnapshot } from './lib/pool.mjs'
+import { clearAllCooldowns, clearCooldown, poolSnapshot } from './lib/pool.mjs'
+import { createAuthLifecycle } from './lib/auth-renewal.mjs'
 import { ModelPreferenceError, modelPreferenceView, normalizeModelPreference } from './lib/model-preferences.mjs'
 import { invalidateReadings, readMenu, readPoints, readQuota, readingSnapshot } from './lib/readings.mjs'
 import { relayAvailability } from './lib/relay.mjs'
@@ -40,7 +41,25 @@ export function apply(ctx, rawConfig = {}) {
     jitterMs: () => config.jitterMs,
   })
   const circuit = createCircuitBreaker({ cooldownMs: () => config.riskCooldownMinutes * 60_000 })
-  const adapter = new DoubaoWorkAdapter({ store, channel, circuit, config })
+  const browserRenewer = async ({ account, accountId }) => {
+    if (account?.identity?.source !== 'web' || account?.auth?.origin !== 'browser') {
+      return { status: 'unavailable', reasonCode: 'not_browser_backed' }
+    }
+    try {
+      // Never launch a browser from a background renewal. Reuse only the
+      // already-running dedicated login profile, and verify it still belongs
+      // to the same account before accepting its cookies.
+      const fresh = await captureFromBrowser({ port: config.cdpPort, launchIfMissing: false })
+      if (accountIdOf(fresh) !== accountId) return { status: 'mismatch' }
+      return { status: 'renewed', account: fresh }
+    } catch (err) {
+      const message = String(err?.message || '')
+      if (/未找到豆包登录|未观察到带 aid|确认已在浏览器中登录/.test(message)) return { status: 'logged-out' }
+      return { status: 'unavailable', reasonCode: 'browser_unavailable' }
+    }
+  }
+  const auth = createAuthLifecycle({ store, browserRenewer, isBusy: (id) => Number(channel.snapshot().keys?.[`chat:${id}`] || 0) > 0 })
+  const adapter = new DoubaoWorkAdapter({ store, channel, circuit, config, auth })
 
   const publicJob = (job) => ({ status: job.status, accountId: job.accountId, error: job.error, startedAt: job.startedAt })
   let stopped = false
@@ -56,6 +75,7 @@ export function apply(ctx, rawConfig = {}) {
     ctx.effect(() => () => {
       stopped = true
       if (refreshTimer) clearTimeout(refreshTimer)
+      auth.dispose()
       disposeRoutes()
       channel.dispose()
     }, 'dsh-connect-doubaowork: resources')
@@ -89,6 +109,10 @@ export function apply(ctx, rawConfig = {}) {
     return null
   }
   const accountsOf = (state) => state.accounts ?? (state.account ? [state.account] : [])
+  const rememberSaved = (id, account) => {
+    clearCooldown(id)
+    auth.noteAccountSaved(id, account)
+  }
 
   const register = (path, handler) => {
     if (!ctx?.webServer?.register) return
@@ -146,6 +170,7 @@ export function apply(ctx, rawConfig = {}) {
         if (!draft.pool.members.includes(id)) draft.pool.members.push(id)
         return draft
       })
+      rememberSaved(id, account)
       return json(res, 200, { ok: true, accountId: id })
     }
     if (method === 'DELETE') {
@@ -159,6 +184,8 @@ export function apply(ctx, rawConfig = {}) {
         return draft
       })
       invalidateReadings(id)
+      clearCooldown(id)
+      auth.forget(id)
       return json(res, 200, { ok: true, removed: id })
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
@@ -171,8 +198,27 @@ export function apply(ctx, rawConfig = {}) {
     const state = await store.read()
     const found = (state.accounts ?? []).find((a) => accountIdOf(a) === id)
     if (!found) return json(res, 404, { ok: false, error: 'account not found' })
-    await store.update((draft) => { draft.account = found; return draft })
+    await store.update((draft) => {
+      const canonical = (draft.accounts ?? []).find((a) => accountIdOf(a) === id) ?? draft.accounts?.[0]
+      if (canonical) draft.account = canonical
+      draft.pool = draft.pool && typeof draft.pool === 'object' ? draft.pool : { enabled: true, members: [] }
+      draft.pool.members = Array.isArray(draft.pool.members) ? draft.pool.members : []
+      if (!draft.pool.members.includes(id)) draft.pool.members.push(id)
+      return draft
+    })
     return json(res, 200, { ok: true, active: id })
+  })
+
+  register('/pool/auto-switch', async (req, res) => {
+    if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const body = await readBody(req)
+    if (typeof body?.enabled !== 'boolean') return json(res, 400, { ok: false, error: 'enabled 必须是布尔值。' })
+    await store.update((draft) => {
+      draft.pool = draft.pool && typeof draft.pool === 'object' ? draft.pool : { members: [] }
+      draft.pool.enabled = body.enabled
+      return draft
+    })
+    return json(res, 200, { ok: true, enabled: body.enabled })
   })
 
   // --- In-settings authentication: browser QR login / cookie paste / existing import ---
@@ -200,6 +246,7 @@ export function apply(ctx, rawConfig = {}) {
         job.status = 'capturing'
         const account = await captureFromBrowser({ port: config.cdpPort })
         const saved = await saveCapturedAccount(account, { store })
+        rememberSaved(saved.accountId, account)
         job.accountId = saved.accountId
         job.status = 'done'
       } catch (err) {
@@ -226,6 +273,7 @@ export function apply(ctx, rawConfig = {}) {
     if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
     try {
       const saved = await importExistingAccount({ store })
+      rememberSaved(saved.accountId)
       return json(res, 200, { ok: true, ...saved })
     } catch (err) {
       return json(res, 400, { ok: false, error: err?.message ?? String(err) })
@@ -256,16 +304,27 @@ export function apply(ctx, rawConfig = {}) {
       if (!acc) throw new Error('尚未配置账号')
     }
     const id = accountIdOf(acc)
-    const opts = { localSalt: state.localSalt, force, fetchImpl: adapter.fetchImpl, baseUrl: adapter.baseUrl }
-    if (kind === 'quota') return { kind, accountId: id, value: await readQuota(acc, id, opts) }
-    if (kind === 'points') return { kind, accountId: id, value: await readPoints(acc, id, opts) }
-    if (kind === 'menu') {
-      const models = await readMenu(acc, id, opts)
-      await store.update((draft) => { draft.models = models; return draft })
-      emitModelsUpdated()
-      return { kind, accountId: id, value: models }
+    const sentCookies = { ...(acc.cookies ?? {}) }
+    const opts = {
+      localSalt: state.localSalt, force, fetchImpl: adapter.fetchImpl, baseUrl: adapter.baseUrl,
+      onResponseCookies: (updates) => auth.applyResponseCookies(id, sentCookies, updates),
     }
-    throw new Error(`unknown reading kind: ${kind}`)
+    try {
+      if (kind === 'quota') return { kind, accountId: id, value: await readQuota(acc, id, opts) }
+      if (kind === 'points') return { kind, accountId: id, value: await readPoints(acc, id, opts) }
+      if (kind === 'menu') {
+        const models = await readMenu(acc, id, opts)
+        await store.update((draft) => { draft.models = models; return draft })
+        emitModelsUpdated()
+        return { kind, accountId: id, value: models }
+      }
+      throw new Error(`unknown reading kind: ${kind}`)
+    } catch (err) {
+      // An explicit upstream auth rejection from any metadata call is enough
+      // to stop routing to this credential; transient errors stay transient.
+      if (err?.kind === 'auth') auth.noteAuthFailure(id)
+      throw err
+    }
   }
 
   for (const kind of ['quota', 'points', 'menu']) {
@@ -337,6 +396,7 @@ export function apply(ctx, rawConfig = {}) {
         if (!draft.pool.members.includes(id)) draft.pool.members.push(id)
         return draft
       })
+      rememberSaved(id, account)
       return json(res, 200, { ok: true, accountId: id })
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
@@ -348,7 +408,7 @@ export function apply(ctx, rawConfig = {}) {
     if (body?.all === true) { await circuit.resume('*'); clearAllCooldowns(); return json(res, 200, { ok: true, resumed: '*' }) }
     const state = await store.read()
     const id = body?.id || (activeAccountOf(state) ? accountIdOf(activeAccountOf(state)) : 'default')
-    await circuit.resume(id); clearAllCooldowns()
+    await circuit.resume(id); clearCooldown(id)
     return json(res, 200, { ok: true, resumed: id })
   })
 
@@ -428,13 +488,40 @@ export function apply(ctx, rawConfig = {}) {
     const acc = activeAccountOf(state)
     const accId = acc ? accountIdOf(acc) : 'default'
     const list = state.accounts ?? (state.account ? [state.account] : [])
+    const byId = new Map(list.map((a) => [accountIdOf(a), a]))
+    const members = Array.isArray(state.pool?.members) ? state.pool.members : list.map((a) => accountIdOf(a))
     const circMap = {}
     for (const a of list) { const id = accountIdOf(a); circMap[id] = await circuit.status(id) }
     const pool = poolSnapshot(state, circMap).map((entry) => {
       const snap = readingSnapshot(entry.id)
+      const account = byId.get(entry.id)
+      const login = auth.describe(account)
+      const rawCooldown = entry.cooldown
+      const until = Number(rawCooldown?.until || 0)
+      const cooldown = rawCooldown ? {
+        kind: rawCooldown.kind || (rawCooldown.open ? 'risk' : 'cooldown'),
+        until,
+        remainingMs: Math.max(0, until - Date.now()),
+        reason: String(rawCooldown.reason || ''),
+      } : null
+      const active = entry.id === accId
+      const inPool = members.includes(entry.id)
+      let code = 'standby'
+      if (entry.disabled) code = 'disabled'
+      else if (login.state === 'rejected') code = 'login-invalid'
+      else if (login.state === 'expired') code = 'login-expired'
+      else if (cooldown) code = 'cooling'
+      else if (login.state === 'renewing') code = 'renewing'
+      else if (active) code = 'active'
+      else if (!inPool) code = 'out-of-pool'
       return {
         ...entry,
-        active: entry.id === accId,
+        active,
+        inPool,
+        cooldown,
+        login,
+        eligible: !entry.disabled && inPool && !cooldown && login.state !== 'rejected' && login.state !== 'expired',
+        status: { code, reasonCode: login.reasonCode || cooldown?.reason || '' },
         readings: { quota: snap.quota ?? null, points: snap.points ?? null },
       }
     })
@@ -442,6 +529,8 @@ export function apply(ctx, rawConfig = {}) {
       ok: true, provider: PROVIDER, registered: Boolean(ctx?.llm?.registerAdapter),
       hasAccount: Boolean(acc), identity: acc ? validateIdentity(acc) : { ok: false, reason: '未配置账号' },
       channel: channel.snapshot(), circuit: await circuit.status(accId), pool,
+      poolEnabled: state.pool?.enabled !== false,
+      login: acc ? auth.describe(acc) : null,
       relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, config,
       readings: readingSnapshot(accId),
       modelCount: Array.isArray(state.models) ? state.models.length : 0,
@@ -458,7 +547,11 @@ export function apply(ctx, rawConfig = {}) {
       ok: true, provider: PROVIDER, version: PACKAGE_VERSION, registered: Boolean(ctx?.llm?.registerAdapter),
       hasAccount: Boolean(acc), identity: acc ? validateIdentity(acc) : { ok: false, reason: '未配置账号' },
       channel: channel.snapshot(), circuit: await circuit.status(accId),
-      pool: poolSnapshot(state), relay: relayAvailability({ port: config.cdpPort }),
+      pool: poolSnapshot(state).map((entry) => {
+        const account = (state.accounts ?? []).find((a) => accountIdOf(a) === entry.id)
+        return { ...entry, login: account ? auth.describe(account) : null }
+      }),
+      relay: relayAvailability({ port: config.cdpPort }),
       lastTurn: adapter.lastTurn, sessions: await adapter.conversationStats(), config,
       readings: readingSnapshot(accId),
     })
@@ -476,9 +569,9 @@ export function apply(ctx, rawConfig = {}) {
   }
   armRefresh()
 
-  void store.read().catch((err) => logger.warn?.('dsh-connect-doubaowork: state read failed', err))
+  void store.read().then(() => auth.schedule()).catch((err) => logger.warn?.('dsh-connect-doubaowork: state read failed', err))
 
-  return { adapter, store, channel, circuit, config }
+  return { adapter, store, channel, circuit, auth, config }
 }
 
 function buildPanelHtml({ config, state, pool, circuit, readings, channel }) {
