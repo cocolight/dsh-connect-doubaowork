@@ -81,7 +81,6 @@ window.__ModuleLoader__.load({
       accountDefault: '默认账号',
       accountStandby: '备用可用',
       accountTitle: '豆包账号',
-      accountActiveBadge: '当前激活',
       nicknameSet: '设置昵称',
       nicknameEdit: '编辑昵称',
       nicknameInputLabel: '账号昵称',
@@ -111,6 +110,7 @@ window.__ModuleLoader__.load({
       loginExpiredByServer: '上游已清除登录 Cookie，请重新登录。',
       loginIdentityChanged: '上游账号标识发生变化，已停止使用该凭据，请重新登录。',
       metricQuota: '剩余额度',
+      metricQuotaTotal: '剩余总额度',
       quotaSourceGift: '赠送',
       quotaSourceMonthly: '月度额度',
       quotaSourceDaily: '每日额度',
@@ -144,12 +144,12 @@ window.__ModuleLoader__.load({
       durationMinutes: '{minutes} 分钟',
       durationHoursMinutes: '{hours} 小时 {minutes} 分钟',
       confirmRemove: '再次点击确认移除',
-      confirmRemoveShort: '确认删除',
       removeHint: '移除后该账号的缓存额度与点数会被清除。',
       accountDisabled: '（禁用）',
       accountCooling: '（冷却）',
       currentAccount: '当前账号',
-      setActive: '设为默认',
+      switchToActive: '切换为当前账号',
+      switchUnavailable: '当前状态暂不可切换',
       remove: '移除',
       accountQuotaLine: '额度：套餐剩余 {remaining} · 额度窗口 {windows} 个',
       accountPointsLine: '点数/技能：{points}',
@@ -341,7 +341,6 @@ window.__ModuleLoader__.load({
       accountDefault: 'Default account',
       accountStandby: 'Available standby',
       accountTitle: 'Doubao account',
-      accountActiveBadge: 'Active now',
       nicknameSet: 'Set nickname',
       nicknameEdit: 'Edit nickname',
       nicknameInputLabel: 'Account nickname',
@@ -371,6 +370,7 @@ window.__ModuleLoader__.load({
       loginExpiredByServer: 'Upstream cleared the login cookie. Sign in again.',
       loginIdentityChanged: 'Upstream account identity changed; this credential is no longer used. Sign in again.',
       metricQuota: 'Remaining quota',
+      metricQuotaTotal: 'Total remaining',
       quotaSourceGift: 'Gifted',
       quotaSourceMonthly: 'Monthly',
       quotaSourceDaily: 'Daily',
@@ -404,12 +404,12 @@ window.__ModuleLoader__.load({
       durationMinutes: '{minutes} min',
       durationHoursMinutes: '{hours} h {minutes} min',
       confirmRemove: 'Click again to confirm removal',
-      confirmRemoveShort: 'Confirm',
       removeHint: 'Removing clears this account’s cached quota and points.',
       accountDisabled: ' (disabled)',
       accountCooling: ' (cooling)',
       currentAccount: 'Current account',
-      setActive: 'Set as default',
+      switchToActive: 'Switch to this account',
+      switchUnavailable: 'Unavailable in the current state',
       remove: 'Remove',
       accountQuotaLine: 'Quota: plan remaining {remaining} · {windows} windows',
       accountPointsLine: 'Points/skills: {points}',
@@ -728,15 +728,22 @@ window.__ModuleLoader__.load({
   border-radius: 0 3px 3px 0; background: var(--dbw-accent);
 }
 .dbw-acc-card[data-status="disabled"] { background: color-mix(in srgb, var(--dbw-text) 2%, var(--dbw-surface)); }
-.dbw-acc-card[data-status="disabled"] .dbw-acc-avatar { opacity: .55; }
-.dbw-acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; min-width: 0; }
+.dbw-acc-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; min-width: 0; }
 .dbw-acc-ident { display: flex; align-items: center; gap: 10px; min-width: 0; flex: 1 1 auto; }
 .dbw-acc-avatar {
-  flex: none; width: 36px; height: 36px; display: grid; place-items: center;
-  border-radius: 10px; color: var(--dbw-text-2); background: var(--dbw-subtle);
+  flex: none; width: 36px; height: 36px; padding: 0; border: 0; display: grid; place-items: center;
+  border-radius: 10px; color: var(--dbw-text-3); background: var(--dbw-subtle);
+  cursor: pointer; -webkit-appearance: none; appearance: none;
+  transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
 }
-.dbw-acc-avatar[data-source="web"] { color: var(--dbw-accent); background: color-mix(in srgb, var(--dbw-accent) 10%, var(--dbw-surface)); }
-.dbw-acc-avatar[data-source="desktop"] { color: var(--dbw-success); background: color-mix(in srgb, var(--dbw-success) 10%, var(--dbw-surface)); }
+.dbw-acc-avatar svg { pointer-events: none; }
+.dbw-acc-avatar[data-active="true"] { color: var(--dbw-success); background: color-mix(in srgb, var(--dbw-success) 10%, var(--dbw-surface)); cursor: default; }
+.dbw-acc-avatar[data-active="false"]:disabled { opacity: .5; cursor: default; }
+@media (hover: hover) {
+  .dbw-acc-avatar[data-active="false"]:hover:not(:disabled) { color: var(--dbw-text-2); background: var(--dbw-hover); }
+}
+.dbw-acc-avatar[data-active="false"]:active:not(:disabled) { background: var(--dbw-active); }
+.dbw-acc-avatar:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
 .dbw-acc-ident-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1 1 auto; }
 .dbw-acc-nickname {
   display: inline-flex; align-items: center; gap: 4px; max-width: 100%;
@@ -751,38 +758,14 @@ window.__ModuleLoader__.load({
 .dbw-acc-nickname.is-empty svg { opacity: .85; }
 .dbw-acc-nickname:hover:not(:disabled), .dbw-acc-nickname:focus-visible { background: var(--dbw-hover); color: var(--dbw-text); }
 .dbw-acc-nickname:hover:not(:disabled) svg, .dbw-acc-nickname:focus-visible svg { opacity: 1; }
-.dbw-acc-nickname:focus-visible, .dbw-acc-delete:focus-visible, .dbw-acc-rename-input:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
+.dbw-acc-nickname:focus-visible, .dbw-acc-rename-input:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
 .dbw-acc-real-id {
   display: block; min-width: 0; color: var(--dbw-text-3);
   font-family: ui-monospace, SFMono-Regular, Consolas, monospace;
   font-size: 11px; line-height: 1.45; letter-spacing: .01em;
   overflow-wrap: anywhere; user-select: all;
 }
-.dbw-acc-head-actions { display: flex; align-items: center; gap: 4px; flex: 0 0 auto; min-width: 0; }
-.dbw-acc-status {
-  flex: none; display: inline-flex; align-items: center; gap: 4px;
-  padding: 3px 8px; border-radius: 999px; white-space: nowrap;
-  font-size: 11px; font-weight: 600; line-height: 1.45;
-  color: var(--dbw-accent); background: color-mix(in srgb, var(--dbw-accent) 9%, var(--dbw-surface));
-  box-shadow: inset 0 0 0 .5px color-mix(in srgb, var(--dbw-accent) 16%, transparent);
-}
-.dbw-acc-status-dot { width: 5px; height: 5px; border-radius: 50%; background: currentColor; flex: none; }
-.dbw-acc-delete {
-  display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-  flex: none; min-width: 32px; height: 32px; padding: 0 8px;
-  border: 1px solid transparent; border-radius: 8px; background: transparent;
-  color: var(--dbw-text-3); font-size: 11.5px; font-weight: 600; line-height: 1; white-space: nowrap; cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
-  -webkit-appearance: none; appearance: none;
-}
-.dbw-acc-delete svg { flex: none; }
-.dbw-acc-delete:hover:not(:disabled) { color: var(--dbw-error); background: color-mix(in srgb, var(--dbw-error) 8%, transparent); }
-.dbw-acc-delete.is-armed {
-  color: var(--dbw-error); background: color-mix(in srgb, var(--dbw-error) 11%, transparent);
-  border-color: color-mix(in srgb, var(--dbw-error) 32%, transparent);
-}
-.dbw-acc-delete:disabled { opacity: .45; cursor: default; }
-.dbw-acc-delete-label { line-height: 1.35; }
+.dbw-acc-head-quota { flex: 0 0 auto; max-width: 48%; min-width: 0; display: flex; flex-direction: column; align-items: flex-end; gap: 1px; text-align: right; }
 .dbw-acc-rename { display: flex; flex-direction: column; gap: 5px; width: 100%; min-width: 0; }
 .dbw-acc-rename-row { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; min-width: 0; }
 .dbw-acc-rename-input {
@@ -809,13 +792,12 @@ window.__ModuleLoader__.load({
   display: flex; flex-direction: column; gap: 10px; min-width: 0;
   padding: 10px 0; border-top: 1px solid var(--dbw-hairline); border-bottom: 1px solid var(--dbw-hairline);
 }
-.dbw-acc-quota-main { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
-.dbw-acc-quota-label { color: var(--dbw-text-3); font-size: 11px; font-weight: 500; line-height: 1.45; letter-spacing: .015em; }
+.dbw-acc-head-quota .dbw-acc-metric-time { max-width: 100%; }
 .dbw-acc-quota-value {
   color: var(--dbw-text); font-size: 24px; line-height: 1.15; font-weight: 650;
   letter-spacing: -0.02em; font-variant-numeric: tabular-nums; overflow-wrap: anywhere;
 }
-.dbw-acc-quota-main.is-empty .dbw-acc-quota-value { color: var(--dbw-text-3); font-size: 12px; line-height: 1.5; font-weight: 450; letter-spacing: 0; font-variant-numeric: normal; }
+.dbw-acc-head-quota.is-empty .dbw-acc-quota-value { color: var(--dbw-text-3); font-size: 12px; line-height: 1.5; font-weight: 450; letter-spacing: 0; font-variant-numeric: normal; }
 .dbw-acc-metric-time { color: var(--dbw-text-3); font-size: 11px; line-height: 1.45; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 .dbw-acc-reading-error { display: flex; align-items: flex-start; gap: 5px; margin-top: 2px; color: var(--dbw-error); font-size: 11.5px; line-height: 1.5; overflow-wrap: anywhere; }
 .dbw-acc-reading-error svg { flex: none; margin-top: 1px; }
@@ -854,13 +836,17 @@ window.__ModuleLoader__.load({
 .dbw-acc-btn svg { flex: none; }
 .dbw-acc-btn-refresh { color: var(--dbw-text); background: var(--dbw-subtle); }
 .dbw-acc-btn-accent { color: var(--dbw-accent); background: color-mix(in srgb, var(--dbw-accent) 10%, transparent); font-weight: 600; }
+.dbw-acc-btn-danger { height: 28px; border: 1px solid color-mix(in srgb, var(--dbw-error) 22%, transparent); color: var(--dbw-error); background: transparent; }
+.dbw-acc-btn-danger.is-armed { background: color-mix(in srgb, var(--dbw-error) 11%, transparent); border-color: color-mix(in srgb, var(--dbw-error) 34%, transparent); font-weight: 600; }
 @media (hover: hover) {
   .dbw-acc-btn:hover:not(:disabled) { background: var(--dbw-hover); color: var(--dbw-text); }
   .dbw-acc-btn-accent:hover:not(:disabled) { background: color-mix(in srgb, var(--dbw-accent) 16%, transparent); color: var(--dbw-accent); }
+  .dbw-acc-btn-danger:hover:not(:disabled) { background: color-mix(in srgb, var(--dbw-error) 9%, transparent); color: var(--dbw-error); border-color: color-mix(in srgb, var(--dbw-error) 28%, transparent); }
   .dbw-acc-btn-primary:hover:not(:disabled) { background: var(--dsw-alias-button-primary-hover, var(--dbw-accent)); color: var(--dsw-alias-label-primary-foreground, #fff); }
   .dbw-acc-btn-outline:hover:not(:disabled) { background: var(--dbw-hover); }
 }
 .dbw-acc-btn:active:not(:disabled) { background: var(--dbw-active); color: var(--dbw-text); }
+.dbw-acc-btn-danger:active:not(:disabled) { color: var(--dbw-error); background: color-mix(in srgb, var(--dbw-error) 12%, transparent); }
 .dbw-acc-btn:disabled { opacity: .45; cursor: default; }
 .dbw-acc-btn:focus-visible, .dbw-acc-btn-primary:focus-visible, .dbw-acc-btn-outline:focus-visible { outline: 2px solid var(--dsw-focus-ring-color, var(--dbw-accent)); outline-offset: 2px; }
 .dbw-acc-btn-primary {
@@ -911,6 +897,9 @@ window.__ModuleLoader__.load({
 .dbw-acc-window-meta { display: flex; flex-wrap: wrap; gap: 2px 12px; color: var(--dbw-text-3); font-size: 11.5px; line-height: 1.55; font-variant-numeric: tabular-nums; }
 .dbw-acc-renewal-note { display: flex; align-items: flex-start; gap: 6px; margin-top: 2px; color: var(--dbw-warn); font-size: 12px; line-height: 1.55; overflow-wrap: anywhere; }
 .dbw-acc-renewal-note svg { flex: none; margin-top: 2px; }
+.dbw-acc-danger-zone { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 2px; padding-top: 12px; border-top: 1px solid var(--dbw-hairline); }
+.dbw-acc-danger-zone > .dbw-acc-detail-title { color: var(--dbw-text-2); }
+.dbw-acc-danger-hint { margin: 0; color: var(--dbw-text-3); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .dbw-acc-spin { animation: dbw-acc-spin 850ms linear infinite; }
 @keyframes dbw-acc-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) {
@@ -1187,6 +1176,16 @@ window.__ModuleLoader__.load({
         const healthy = ratio !== null && ratio >= 0.30 && expiresAt !== null && expiresAt - now > 24 * 60 * 60 * 1000
         return { ratio, percent: ratio === null ? null : Math.round(ratio * 100), expiresAt, tone: healthy ? 'ok' : 'error' }
       }
+      // Some quota plans return only a used percentage. Derive a remaining balance for the card header
+      // only when one window represents the whole visible quota, rather than inventing a total across windows.
+      const quotaHeaderRemainingPercent = (windows) => {
+        if (!Array.isArray(windows) || windows.length !== 1) return null
+        const window = windows[0]
+        if (!window || typeof window !== 'object' || !isNumber(window.percent)) return null
+        const used = Number(window.percent)
+        if (used < 0 || used > 100) return null
+        return Math.round((1 - used / 100) * 100)
+      }
       const codeOf = (a) => String(a.status && a.status.code || (a.disabled ? 'disabled' : a.cooldown ? 'cooling' : a.active ? 'active' : 'standby'))
       const cooldownReason = (kind) => kind === 'risk' ? t('cooldownRisk') : kind === 'rate-limit' ? t('cooldownRateLimit') : kind === 'challenge' ? t('cooldownChallenge') : t('cooldownGeneric')
       const issueOf = (a, code, login) => {
@@ -1287,8 +1286,9 @@ window.__ModuleLoader__.load({
                 if (remaining === null && windows.length > 0 && windows.every((window) => isNumber(window.remaining))) {
                   remaining = windows.reduce((sum, window) => sum + Number(window.remaining), 0)
                 }
-                const quotaValue = quota ? (remaining === null ? t('missingShort') : formatAmount(remaining)) : (quotaSnap && quotaSnap.error ? t('readingUnavailable') : t('notFetchedShort'))
-                const quotaMuted = !quota || remaining === null
+                const remainingPercent = quota && remaining === null ? quotaHeaderRemainingPercent(windows) : null
+                const quotaValue = quota ? (remaining !== null ? formatAmount(remaining) : remainingPercent !== null ? formatAmount(remainingPercent) + '%' : t('missingShort')) : (quotaSnap && quotaSnap.error ? t('readingUnavailable') : t('notFetchedShort'))
+                const quotaMuted = !quota || (remaining === null && remainingPercent === null)
                 const quotaReadAt = quotaSnap && quotaSnap.at ? t('readingUpdatedAt', { time: formatReadingTime(quotaSnap.at) }) : ''
 
                 // Points UI is intentionally dormant: upstream exposes record counts only, not balances/expiry/usage/check-in.
@@ -1370,11 +1370,35 @@ window.__ModuleLoader__.load({
                 const renameErrorId = 'dbw-acc-rename-error-' + fullId
                 const hasLoginExpiry = Boolean(login && isNumber(login.expiresAt) && Number(login.expiresAt) > 0)
                 const loginExpiryText = hasLoginExpiry ? t('loginExpiresLabel', { time: formatReadingTime(Number(login.expiresAt)) }) : t('loginExpiresUnknownLabel')
+                const switchable = !a.active && a.eligible === true
+                const avatarLabel = a.active
+                  ? t('currentAccount') + ' · ' + sourceName
+                  : (switchable ? t('switchToActive') : t('switchUnavailable')) + ' · ' + sourceName
+                const avatarTitle = switchable ? avatarLabel + ' · ' + fullId : avatarLabel
+                detailBlocks.push(h('div', { key: 'remove-details', className: 'dbw-acc-danger-zone', role: 'group', 'aria-label': t('detailsRemoveTitle') },
+                  h('div', { className: 'dbw-acc-detail-title' }, t('detailsRemoveTitle')),
+                  h('p', { className: 'dbw-acc-danger-hint' }, t('removeHint')),
+                  h('button', {
+                    type: 'button', className: 'dbw-acc-btn dbw-acc-btn-danger' + (removeArmed ? ' is-armed' : ''), disabled: removeBusy,
+                    'aria-busy': removeBusy ? 'true' : undefined,
+                    'aria-label': (removeArmed ? t('confirmRemove') : t('remove')) + ' · ' + fullId,
+                    onClick: () => removeArmed ? removeAccount(a.id) : setConfirmRemove(a.id),
+                  }, h(AccountIcon, { name: 'trash', size: 14 }), h('span', null, removeArmed ? t('confirmRemove') : t('remove')))
+                ))
 
                 return h('article', { key: a.id || i, className: 'dbw-acc-card', 'data-status': code, 'data-default': a.active ? 'true' : 'false', 'aria-label': titleText },
                   h('header', { className: 'dbw-acc-head' },
                     h('div', { className: 'dbw-acc-ident' },
-                      h('span', { className: 'dbw-acc-avatar', 'data-source': a.source === 'desktop' ? 'desktop' : a.source === 'web' ? 'web' : 'unknown', role: 'img', 'aria-label': sourceName, title: sourceName }, h(AccountIcon, { name: iconName, size: 18 })),
+                      h('button', {
+                        type: 'button', className: 'dbw-acc-avatar',
+                        'data-source': a.source === 'desktop' ? 'desktop' : a.source === 'web' ? 'web' : 'unknown',
+                        'data-active': a.active ? 'true' : 'false',
+                        'aria-label': avatarTitle, title: avatarTitle,
+                        'aria-current': a.active ? 'true' : undefined,
+                        'aria-busy': switchBusy ? 'true' : undefined,
+                        disabled: a.active || !switchable || switchBusy,
+                        onClick: () => { if (switchable) switchAccount(a.id) },
+                      }, h(AccountIcon, { name: iconName, size: 18 })),
                       h('div', { className: 'dbw-acc-ident-text' },
                         renaming ? h('form', {
                           className: 'dbw-acc-rename',
@@ -1406,31 +1430,15 @@ window.__ModuleLoader__.load({
                         h('span', { className: 'dbw-acc-real-id', title: fullId }, fullId)
                       )
                     ),
-                    h('div', { className: 'dbw-acc-head-actions' },
-                      a.active ? h('span', { className: 'dbw-acc-status', 'data-status': 'active' },
-                        h('span', { className: 'dbw-acc-status-dot', 'aria-hidden': 'true' }),
-                        t('accountActiveBadge')
-                      ) : null,
-                      h('button', {
-                        type: 'button', className: 'dbw-acc-delete' + (removeArmed ? ' is-armed' : ''), disabled: removeBusy,
-                        'aria-busy': removeBusy ? 'true' : undefined,
-                        'aria-label': (removeArmed ? t('confirmRemove') : t('remove')) + ' · ' + fullId,
-                        title: t('removeHint'), onClick: () => removeArmed ? removeAccount(a.id) : setConfirmRemove(a.id),
-                      },
-                        h(AccountIcon, { name: 'trash', size: 15 }),
-                        removeArmed ? h('span', { className: 'dbw-acc-delete-label' }, t('confirmRemoveShort')) : null
-                      )
+                    h('div', { className: 'dbw-acc-head-quota' + (quotaMuted ? ' is-empty' : ''), 'data-metric': 'quota', role: 'group', 'aria-label': t('metricQuotaTotal') },
+                      h('div', { className: 'dbw-acc-quota-value' }, quotaValue),
+                      quotaReadAt ? h('div', { className: 'dbw-acc-metric-time' }, quotaReadAt) : null
                     )
                   ),
+                  errorLine(quotaSnap),
                   issue ? h('div', { role: 'status', className: 'dbw-acc-issue', 'data-tone': issue.tone }, h(AccountIcon, { name: 'warning', size: 14 }), h('span', null, issue.text)) : null,
-                  h('div', { className: 'dbw-acc-quota', role: 'group', 'aria-label': fullId + ' · ' + t('quotaTitle') },
-                    h('div', { className: 'dbw-acc-quota-main' + (quotaMuted ? ' is-empty' : ''), 'data-metric': 'quota' },
-                      h('div', { className: 'dbw-acc-quota-label' }, t('metricQuota')),
-                      h('div', { className: 'dbw-acc-quota-value' }, quotaValue),
-                      quotaReadAt ? h('div', { className: 'dbw-acc-metric-time' }, quotaReadAt) : null,
-                      errorLine(quotaSnap)
-                    ),
-                    windows.length ? h('div', { className: 'dbw-acc-quota-windows' }, windows.map((window, index) => {
+                  windows.length ? h('div', { className: 'dbw-acc-quota', role: 'group', 'aria-label': fullId + ' · ' + t('quotaTitle') },
+                    h('div', { className: 'dbw-acc-quota-windows' }, windows.map((window, index) => {
                       const source = quotaSourceInfo(window)
                       const burn = quotaWindowBurn(window)
                       const hasSourceRemaining = isNumber(window.remaining)
@@ -1451,18 +1459,14 @@ window.__ModuleLoader__.load({
                           usedText ? h('span', { className: 'dbw-acc-burn-percent' }, usedText) : null
                         )
                       )
-                    })) : null
-                  ),
+                    }))
+                  ) : null,
                   h('div', { className: 'dbw-acc-foot' },
                     h('div', { className: 'dbw-acc-login-expiry' + (hasLoginExpiry ? '' : ' is-unknown'), title: loginExpiryText },
                       h(AccountIcon, { name: 'clock', size: 14 }),
                       h('span', null, loginExpiryText)
                     ),
                     h('div', { className: 'dbw-acc-actions' },
-                      !a.active && a.eligible === true ? h('button', {
-                        type: 'button', className: 'dbw-acc-btn', disabled: switchBusy, 'aria-busy': switchBusy ? 'true' : undefined,
-                        'aria-label': t('setActive') + ' · ' + fullId, onClick: () => switchAccount(a.id),
-                      }, h(AccountIcon, { name: 'check', size: 14 }), h('span', null, t('setActive'))) : null,
                       h('button', {
                         type: 'button', className: 'dbw-acc-btn dbw-acc-btn-refresh', disabled: quotaBusy, 'aria-busy': quotaBusy ? 'true' : undefined,
                         'aria-label': t('refreshQuota') + ' · ' + fullId, onClick: () => run(quotaBusyKey, () => request('/readings/quota', t, 'POST', { force: true, accountId: a.id })),

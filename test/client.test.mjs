@@ -525,11 +525,11 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
 test('settings page exposes five localized tabs and keeps account functions under Account', async () => {
   for (const [localeId, labels, expected] of [
     ['zh', ['账号', '模型', '能力', '诊断', 'SDK'], {
-      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '剩余额度', current: '当前激活',
+      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '剩余总额度',
       models: '支持图片', diagnostics: '上一轮请求', sdk: 'CLI 命令', imageNotice: '仅向宿主声明模型能力',
     }],
     ['en', ['Account', 'Models', 'Capabilities', 'Diagnostics', 'SDK'], {
-      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Remaining quota', current: 'Active now',
+      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Total remaining',
       models: 'Allow image attachments', diagnostics: 'Last request', sdk: 'CLI commands', imageNotice: 'only declares model capability',
     }],
   ]) {
@@ -548,9 +548,11 @@ test('settings page exposes five localized tabs and keeps account functions unde
       assert.ok(text.includes(localeId === 'zh' ? '会先退出专用 Edge/Chrome 窗口里已有的豆包登录态' : 'log the dedicated Edge/Chrome window out'))
       assert.ok(text.includes(localeId === 'zh' ? '仅登录但没有可用额度的账号会报错且不保存' : 'a signed-in account with no usable entitlement is rejected'))
       assert.ok(text.includes(expected.pool))
-      assert.ok(text.includes(expected.quota))
+      assert.equal(text.includes(expected.quota), false, 'no visible quota label; the accessible name still carries it')
+      assert.equal(findHost(tree, (node) => node.props['data-metric'] === 'quota')[0].props['aria-label'], expected.quota)
       assert.ok(text.includes('6,705'))
-      assert.ok(text.includes(expected.current))
+      assert.equal(text.includes(localeId === 'zh' ? '当前激活' : 'Active now'), false, 'the standalone active badge is gone')
+      assert.equal(text.includes(localeId === 'zh' ? '设为默认' : 'Set as default'), false, 'switching uses the type icon instead of a footer button')
       const accountSwitches = findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')
       assert.equal(accountSwitches.length, 1, 'Account renders only the pool auto-switch control')
       assert.equal(accountSwitches[0].props['aria-checked'], 'true')
@@ -767,14 +769,15 @@ function buttonByAria(root, label) {
   return buttons[0]
 }
 
-test('Account cards show type icons, full IDs, active badge, per-account quota burn bars and keep points hidden', async () => {
+test('Account cards show switchable state-colored icons, full IDs, header total quotas and burn bars while points stay hidden', async () => {
   const ids = {
     A: 'abcd1234ef567890', B: '0123456789abcdef', C: 'fedcba9876543210', D: '0011223344556677', E: '8899aabbccddeeff',
   }
+  const tokens = (node) => String(node.props && node.props.className || '').split(/\s+/)
   await withClient('zh', null, async ({ renderSettings, calls }) => {
     renderSettings()
     await flush()
-    let tree = renderSettings()
+    const tree = renderSettings()
     assert.equal(calls.filter((call) => call.suffix.startsWith('/readings/')).length, 0, 'opening Account uses cached readings, not upstream')
     const cardA = accountCard(tree, ids.A)
     const cardB = accountCard(tree, ids.B)
@@ -787,40 +790,74 @@ test('Account cards show type icons, full IDs, active badge, per-account quota b
     const textD = textOf(cardD)
     const textE = textOf(cardE)
 
-    // Header: icon type, full real id under the editable display name, active badge only on the active row.
-    const avatarA = findHost(cardA, (node) => node.props.role === 'img')[0]
-    assert.equal(avatarA.props['aria-label'], '网页登录')
+    // Header: the type icon itself is a state-colored switch button, with the full id beneath the editable nickname.
+    const avatarA = findHost(cardA, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarA.tag, 'button')
+    assert.equal(avatarA.props.type, 'button')
     assert.equal(avatarA.props['data-source'], 'web')
-    assert.ok(findHost(avatarA, (node) => node.tag === 'circle').length >= 1 && findHost(avatarA, (node) => node.tag === 'path').length >= 1, 'web uses the globe icon')
-    const avatarB = findHost(cardB, (node) => node.props.role === 'img')[0]
-    assert.equal(avatarB.props['aria-label'], '桌面端')
+    assert.equal(avatarA.props['data-active'], 'true')
+    assert.equal(avatarA.props['aria-current'], 'true')
+    assert.equal(avatarA.props['aria-label'], '当前账号 · 网页登录')
+    assert.equal(avatarA.props.title, '当前账号 · 网页登录')
+    assert.equal(avatarA.props.disabled, true, 'the already active account icon cannot issue another switch')
+    assert.equal(typeof avatarA.props.onClick, 'function')
+    assert.ok(findHost(avatarA, (node) => node.tag === 'circle').length >= 1 && findHost(avatarA, (node) => node.tag === 'path').length >= 1, 'web keeps the globe icon')
+    const avatarB = findHost(cardB, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarB.tag, 'button')
     assert.equal(avatarB.props['data-source'], 'desktop')
-    assert.equal(findHost(avatarB, (node) => node.tag === 'rect').length, 1, 'desktop uses a monitor icon with stand')
+    assert.equal(avatarB.props['data-active'], 'false')
+    assert.equal(avatarB.props['aria-current'], undefined)
+    assert.equal(avatarB.props['aria-label'], '当前状态暂不可切换 · 桌面端')
+    assert.equal(avatarB.props.title, '当前状态暂不可切换 · 桌面端')
+    assert.equal(avatarB.props.disabled, true, 'disabled accounts keep a visible but disabled gray icon')
+    assert.equal(findHost(avatarB, (node) => node.tag === 'rect').length, 1, 'desktop keeps the monitor icon with stand')
     assert.equal(findHost(avatarB, (node) => node.tag === 'path').length, 2)
+    const avatarC = findHost(cardC, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarC.props['data-active'], 'false')
+    assert.equal(avatarC.props['aria-label'], '切换为当前账号 · 网页登录 · ' + ids.C)
+    assert.equal(avatarC.props.title, '切换为当前账号 · 网页登录 · ' + ids.C)
+    assert.equal(avatarC.props.disabled, false, 'an eligible standby web account is switchable through its globe icon')
+    const avatarD = findHost(cardD, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarD.props['data-source'], 'desktop')
+    assert.equal(avatarD.props['aria-label'], '切换为当前账号 · 桌面端 · ' + ids.D)
+    assert.equal(avatarD.props.disabled, false, 'an eligible standby desktop account is switchable through its monitor icon')
     for (const [id, card] of [[ids.A, cardA], [ids.B, cardB], [ids.C, cardC], [ids.D, cardD], [ids.E, cardE]]) {
-      const full = findHost(card, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-real-id'))[0]
+      const full = findHost(card, (node) => tokens(node).includes('dbw-acc-real-id'))[0]
       assert.equal(textOf(full), id, 'the full 16-character account id is shown in small type')
       assert.equal(full.props.title, id)
       assert.equal(card.props['aria-label'].endsWith(' · ' + id), true)
     }
     assert.equal(textA.includes('设置昵称'), true)
     assert.equal(buttonByAria(cardA, '设置昵称 · ' + ids.A).props.title, '设置昵称 · ' + ids.A)
-    const activeBadges = findHost(tree, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status'))
-    assert.equal(activeBadges.length, 1, 'only the active account has an active badge')
-    assert.equal(activeBadges[0].props['data-status'], 'active')
-    assert.equal(textOf(activeBadges[0]), '当前激活')
-    assert.equal(findHost(activeBadges[0], (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status-dot') && node.props['aria-hidden'] === 'true').length, 1)
-    for (const card of [cardB, cardC, cardD, cardE]) assert.equal(findHost(card, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status')).length, 0)
-    assert.equal(cardB.props['data-status'], 'disabled')
+    assert.equal(findHost(tree, (node) => tokens(node).includes('dbw-acc-status')).length, 0, 'the standalone active badge is removed')
+    assert.equal(textOf(tree).includes('当前激活'), false)
+    assert.equal(findHost(tree, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').includes('设为默认')).length, 0, 'the footer set-default button is removed')
 
-    // Quota: direct total, source labels and per-window bars, expiry and used percentage.
-    const mainA = findHost(cardA, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(textOf(mainA).includes('剩余额度') && textOf(mainA).includes('6,705'))
-    assert.equal(String(mainA.props.className).includes('is-empty'), false)
-    const sourceA = findHost(cardA, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-quota-source'))[0]
+    // Total remaining quota is the last block on the right side of each title row.
+    const headerA = findHost(cardA, (node) => node.tag === 'header')[0]
+    assert.equal(headerA.children.length, 2, 'title row contains the identity group and the trailing total quota')
+    assert.ok(tokens(headerA.children[0]).includes('dbw-acc-ident'))
+    const mainA = headerA.children[1]
+    assert.equal(mainA, findHost(cardA, (node) => node.props['data-metric'] === 'quota')[0])
+    assert.ok(tokens(mainA).includes('dbw-acc-head-quota'))
+    assert.equal(mainA.props.role, 'group')
+    assert.equal(mainA.props['aria-label'], '剩余总额度')
+    assert.equal(textOf(mainA).includes('剩余总额度'), false, 'the visible quota label is removed')
+    assert.equal(mainA.children[0], findHost(mainA, (node) => tokens(node).includes('dbw-acc-quota-value'))[0], 'the total value is now the first visible header item')
+    assert.equal(findHost(mainA, (node) => tokens(node).includes('dbw-acc-quota-label')).length, 0)
+    assert.ok(textOf(mainA).includes('6,705'))
+    assert.equal(tokens(mainA).includes('is-empty'), false)
+    assert.equal(findHost(mainA, (node) => tokens(node).includes('dbw-acc-metric-time')).length, 1, 'reading time stays beside the total in secondary type')
+    assert.ok(textA.includes('读取于 '))
+    assert.equal(findHost(tree, (node) => tokens(node).includes('dbw-acc-quota-main')).length, 0, 'the old large quota metric block is removed')
+
+    // Source quota windows remain the first-row bars with independent numbers, expiry and used percentages.
+    const sourceA = findHost(cardA, (node) => tokens(node).includes('dbw-acc-quota-source'))[0]
     assert.equal(sourceA.props['data-source'], 'gift')
     assert.equal(sourceA.props['data-tone'], 'ok')
     assert.ok(textOf(sourceA).includes('赠送') && textOf(sourceA).includes('6,705'))
+    const quotaSectionA = findHost(cardA, (node) => tokens(node).includes('dbw-acc-quota') && !tokens(node).includes('dbw-acc-quota-source'))[0]
+    assert.ok(quotaSectionA && findHost(quotaSectionA, (node) => node.props['data-metric'] === 'quota').length === 0, 'the total is no longer inside the source quota section')
     const barA = findHost(sourceA, (node) => node.props.role === 'progressbar')[0]
     assert.equal(barA.props['aria-label'], '赠送剩余额度比例')
     assert.equal(barA.props['aria-valuemin'], 0)
@@ -834,33 +871,34 @@ test('Account cards show type icons, full IDs, active badge, per-account quota b
     assert.ok(textOf(sourceA).includes('已用 2%'))
     assert.ok(textA.includes('额度窗口（1）'))
     assert.ok(textA.includes('活动赠送额度 剩余 6,705 总额 6,900 已用 195 上游比例 2% 到期 '))
-    assert.ok(textA.includes('读取于 '))
     assert.equal(textA.includes('套餐剩余'), false)
 
     const mainB = findHost(cardB, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(textOf(mainB).includes('剩余额度') && textOf(mainB).includes('2,100'))
-    const sourceB = findHost(cardB, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-quota-source'))[0]
+    assert.ok(tokens(mainB).includes('dbw-acc-head-quota') && !textOf(mainB).includes('剩余总额度') && textOf(mainB).includes('2,100'))
+    const sourceB = findHost(cardB, (node) => tokens(node).includes('dbw-acc-quota-source'))[0]
     assert.equal(sourceB.props['data-source'], 'daily')
     assert.equal(sourceB.props['data-tone'], 'ok')
     assert.ok(textOf(sourceB).includes('每日额度') && textOf(sourceB).includes('已用 0%'))
     assert.equal(findHost(sourceB, (node) => node.props.role === 'progressbar')[0].props['aria-valuenow'], 100)
 
-    // Missing readings are represented honestly and never fabricated as zero.
+    // Missing readings are honest placeholders in the header; accounts without windows get no empty source block.
     const mainC = findHost(cardC, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(String(mainC.props.className).includes('is-empty'))
-    assert.ok(textOf(mainC).includes('剩余额度') && textOf(mainC).includes('未返回'))
+    assert.ok(tokens(mainC).includes('dbw-acc-head-quota') && tokens(mainC).includes('is-empty'))
+    assert.ok(!textOf(mainC).includes('剩余总额度') && textOf(mainC).includes('未返回'))
     assert.equal(textC.includes('未刷新'), false)
     assert.equal(textC.includes('暂无可用数据'), false)
-    assert.equal(findHost(cardC, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-quota-source')).length, 0)
+    assert.equal(findHost(cardC, (node) => tokens(node).includes('dbw-acc-quota-source')).length, 0)
+    assert.equal(findHost(cardC, (node) => tokens(node).includes('dbw-acc-quota')).length, 0, 'no empty bordered quota section without windows')
     const mainD = findHost(cardD, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(String(mainD.props.className).includes('is-empty'))
-    assert.ok(textOf(mainD).includes('未刷新'))
+    assert.ok(tokens(mainD).includes('dbw-acc-head-quota') && tokens(mainD).includes('is-empty'))
+    assert.ok(!textOf(mainD).includes('剩余总额度') && textOf(mainD).includes('未刷新'))
+    assert.equal(findHost(cardD, (node) => tokens(node).includes('dbw-acc-quota')).length, 0)
     assert.equal(textD.includes('暂无可用数据'), false, 'a hidden points failure must not label the quota as unavailable')
     assert.equal(textD.includes('读取失败'), false)
     assert.equal(textD.includes('点数接口返回'), false)
     const mainE = findHost(cardE, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(textOf(mainE).includes('剩余额度') && textOf(mainE).includes('850'))
-    const sourceE = findHost(cardE, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-quota-source'))[0]
+    assert.ok(tokens(mainE).includes('dbw-acc-head-quota') && !textOf(mainE).includes('剩余总额度') && textOf(mainE).includes('850'))
+    const sourceE = findHost(cardE, (node) => tokens(node).includes('dbw-acc-quota-source'))[0]
     assert.equal(sourceE.props['data-source'], 'gift')
     assert.equal(sourceE.props['data-tone'], 'error', 'missing ratios cannot be healthy green')
     assert.ok(textOf(sourceE).includes('赠送') && textOf(sourceE).includes('850'))
@@ -870,9 +908,9 @@ test('Account cards show type icons, full IDs, active badge, per-account quota b
     assert.equal(barE.props['aria-valuenow'], undefined)
     assert.equal(barE.props['aria-valuetext'], '未返回余额')
     assert.equal(findHost(barE, (node) => node.props.className === 'dbw-acc-burn-fill')[0].props.style.width, '0%')
-    assert.equal(textE.includes('总额'), false)
+    assert.equal(textOf(sourceE).includes('总额'), false, 'missing per-window total stays omitted now that the header label legitimately contains the word 总额')
 
-    // Points and check-in related UI are entirely dormant in this iteration.
+    // Points and check-in related UI remain entirely dormant.
     for (const text of [textOf(tree), textA, textB, textC, textD, textE]) {
       for (const hidden of ['点数/技能', '点数记录', '刷新点数', '技能/连接器', '最近到期积分', '今日签到', '使用进度']) {
         assert.equal(text.includes(hidden), false, 'hidden points UI leaked: ' + hidden)
@@ -880,20 +918,116 @@ test('Account cards show type icons, full IDs, active badge, per-account quota b
     }
     assert.equal(textB.includes('点数读取暂时失败'), false)
 
-    // Every card exposes a top-right remove control and one scoped refresh button; no duplicate danger zone remains.
+    // Header has no delete; every card keeps a collapsed details area whose danger zone owns the refresh-independent remove action.
     for (const [id, card] of [[ids.A, cardA], [ids.B, cardB], [ids.C, cardC], [ids.D, cardD], [ids.E, cardE]]) {
-      const remove = buttonByAria(card, '移除 · ' + id)
-      assert.ok(String(remove.props.className).split(/\s+/).includes('dbw-acc-delete'))
-      assert.ok(findHost(remove, (node) => node.tag === 'svg').length === 1)
-      assert.equal(textOf(remove), '')
+      const header = findHost(card, (node) => node.tag === 'header')[0]
+      assert.equal(findHost(header, (node) => tokens(node).includes('dbw-acc-delete') || tokens(node).includes('dbw-acc-head-actions')).length, 0)
+      assert.equal(findHost(header, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').startsWith('移除')).length, 0)
+      const details = findHost(card, (node) => node.tag === 'details')
+      assert.equal(details.length, 1, 'details always exist so removal remains reachable')
+      assert.equal(details[0].children[0].props.open, undefined)
+      const detailBody = findHost(details[0], (node) => tokens(node).includes('dbw-acc-detail-body'))[0]
+      const danger = findHost(detailBody, (node) => tokens(node).includes('dbw-acc-danger-zone'))
+      assert.equal(danger.length, 1)
+      assert.equal(danger[0].props.role, 'group')
+      assert.equal(danger[0].props['aria-label'], '移除账号')
+      const remove = buttonByAria(danger[0], '移除 · ' + id)
+      assert.equal(textOf(remove), '移除')
+      assert.ok(tokens(remove).includes('dbw-acc-btn') && tokens(remove).includes('dbw-acc-btn-danger'))
+      assert.equal(tokens(remove).includes('dbw-acc-delete'), false)
+      assert.equal(findHost(remove, (node) => node.tag === 'svg').length, 1)
       const refresh = buttonByAria(card, '刷新额度 · ' + id)
       assert.equal(textOf(refresh), '刷新额度')
-      assert.ok(String(refresh.props.className).split(/\s+/).includes('dbw-acc-btn'))
+      assert.ok(tokens(refresh).includes('dbw-acc-btn'))
+      const footerActions = findHost(card, (node) => tokens(node).includes('dbw-acc-actions'))[0]
+      assert.deepEqual(findHost(footerActions, (node) => node.tag === 'button').map((node) => node.props['aria-label']), ['刷新额度 · ' + id], 'the second-row actions contain only the scoped refresh control')
       assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node).includes('刷新点数')).length, 0)
-      assert.equal(findHost(card, (node) => String(node.props.className || '').includes('dbw-acc-danger-zone')).length, 0)
+      assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node).includes('设为默认')).length, 0)
     }
-    assert.equal(findHost(cardA, (node) => node.tag === 'details').length, 1)
-    assert.equal(findHost(cardA, (node) => node.tag === 'details')[0].children[0].props.open, undefined)
+  })
+})
+
+
+test('clicking an eligible non-active type icon switches the current account, while active and unavailable icons never send a request', async () => {
+  const ids = { A: 'abcd1234ef567890', B: '0123456789abcdef', D: '0011223344556677' }
+  const tokens = (node) => String(node.props && node.props.className || '').split(/\s+/)
+  const gate = deferred()
+  const requests = []
+  await withClient('zh', {
+    fetch: async ({ suffix, method, body, fixtures }) => {
+      if (suffix === '/account/active' && method === 'POST') {
+        requests.push(body.id)
+        const result = await gate.promise
+        for (const row of fixtures.status.pool) {
+          row.active = row.id === body.id
+          if (row.active) row.status = { code: 'active', reasonCode: '' }
+          else if (row.disabled) row.status = { code: 'disabled', reasonCode: '' }
+          else if (row.status && row.status.code === 'active') { row.status = { code: 'standby', reasonCode: '' }; row.eligible = true }
+        }
+        return result
+      }
+      return null
+    },
+  }, async ({ renderSettings, calls, fixtures }) => {
+    renderSettings()
+    await flush()
+    let tree = renderSettings()
+    let cardD = accountCard(tree, ids.D)
+    let iconD = findHost(cardD, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(iconD.props['data-source'], 'desktop')
+    assert.equal(iconD.props['data-active'], 'false')
+    assert.equal(iconD.props.disabled, false)
+    assert.equal(iconD.props['aria-label'], '切换为当前账号 · 桌面端 · ' + ids.D)
+    iconD.props.onClick()
+    await flush(1)
+    assert.deepEqual(requests, [ids.D], 'clicking sends only the full target account id')
+
+    // While switching, only this icon is disabled and marked busy; quota refresh remains independent.
+    tree = renderSettings()
+    cardD = accountCard(tree, ids.D)
+    iconD = findHost(cardD, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(iconD.props.disabled, true, 'a pending switch blocks its own duplicate click')
+    assert.equal(iconD.props['aria-busy'], 'true')
+    assert.equal(iconD.props['data-active'], 'false')
+    assert.equal(iconD.props['aria-label'], '切换为当前账号 · 桌面端 · ' + ids.D, 'the label stays stable until status confirms the switch')
+    assert.equal(buttonByAria(cardD, '刷新额度 · ' + ids.D).props.disabled, false)
+    iconD.props.onClick()
+    await flush(1)
+    assert.deepEqual(requests, [ids.D], 'repeated click while pending is deduplicated')
+    const cardA = accountCard(tree, ids.A)
+    const cardB = accountCard(tree, ids.B)
+    findHost(cardA, (node) => tokens(node).includes('dbw-acc-avatar'))[0].props.onClick()
+    findHost(cardB, (node) => tokens(node).includes('dbw-acc-avatar'))[0].props.onClick()
+    await flush(1)
+    assert.deepEqual(requests, [ids.D], 'active and disabled account icons never call the switch endpoint')
+
+    gate.resolve({ status: 200, text: async () => JSON.stringify({ ok: true, active: ids.D }) })
+    await flush(6)
+    assert.deepEqual(calls.filter((call) => call.suffix === '/account/active').map((call) => call.body), [{ id: ids.D }])
+    tree = renderSettings()
+    cardD = accountCard(tree, ids.D)
+    iconD = findHost(cardD, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(cardD.props['data-default'], 'true')
+    assert.equal(cardD.props['data-status'], 'active')
+    assert.equal(iconD.props['data-active'], 'true', 'the newly active desktop icon now uses the green active state')
+    assert.equal(iconD.props['data-source'], 'desktop')
+    assert.equal(iconD.props['aria-current'], 'true')
+    assert.equal(iconD.props['aria-label'], '当前账号 · 桌面端')
+    assert.equal(iconD.props['aria-busy'], undefined)
+    assert.equal(iconD.props.disabled, true)
+    const cardAAfter = accountCard(tree, ids.A)
+    const iconAAfter = findHost(cardAAfter, (node) => tokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(cardAAfter.props['data-default'], 'false')
+    assert.equal(cardAAfter.props['data-status'], 'standby')
+    assert.equal(iconAAfter.props['data-active'], 'false', 'the previously active web globe turns gray')
+    assert.equal(iconAAfter.props['aria-current'], undefined)
+    assert.equal(iconAAfter.props['aria-label'], '切换为当前账号 · 网页登录 · ' + ids.A)
+    assert.equal(iconAAfter.props.disabled, false)
+    const cardBAfter = accountCard(tree, ids.B)
+    assert.equal(findHost(cardBAfter, (node) => tokens(node).includes('dbw-acc-avatar'))[0].props.disabled, true)
+    assert.equal(findHost(tree, (node) => tokens(node).includes('dbw-acc-status')).length, 0)
+    assert.equal(textOf(tree).includes('设为默认'), false)
+    assert.ok(textOf(tree).includes('已切换当前账号'))
   })
 })
 
@@ -1126,7 +1260,7 @@ test('quota refreshes stay scoped per account, run concurrently and ignore a sta
   })
 })
 
-test('Account cards keep routing warnings and collapsible details, move removal to the header and persist auto-switch changes', async () => {
+test('Account cards keep routing warnings, restrict icon switching to eligible accounts, keep removal in collapsible details and persist auto-switch changes', async () => {
   const ids = { A: 'abcd1234ef567890', B: '0123456789abcdef', C: 'fedcba9876543210', D: '0011223344556677', E: '8899aabbccddeeff' }
   await withClient('zh', {
     fetch: async ({ suffix, method, body, fixtures }) => {
@@ -1162,7 +1296,7 @@ test('Account cards keep routing warnings and collapsible details, move removal 
     assert.deepEqual(findHost(summary, (node) => node.props['data-kind']).map((node) => node.props['data-zero']), [undefined, undefined, undefined, 'true'])
     assert.ok(text.includes('自动切换 · 已开启'))
 
-    // Warnings remain visible outside the collapsed details; only the active row has a badge.
+    // Warnings remain visible outside the collapsed details; icon availability mirrors routing eligibility.
     assert.ok(textOf(cardB).includes('登录已失效，请重新登录后再试。'))
     assert.equal(textOf(cardB).includes('已禁用'), false)
     assert.ok(textOf(cardB).includes('2,100'), 'cached quota remains visible beside an auth warning')
@@ -1171,8 +1305,31 @@ test('Account cards keep routing warnings and collapsible details, move removal 
     assert.equal(cardA.props['data-status'], 'active')
     assert.equal(cardA.props['data-default'], 'true')
     assert.equal(cardB.props['data-default'], 'false')
-    assert.equal(findHost(cardB, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status')).length, 0)
-    assert.equal(findHost(cardC, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status')).length, 0)
+    assert.equal(findHost(tree, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-status')).length, 0, 'no standalone active badge exists on any card')
+    const classTokens = (node) => String(node.props && node.props.className || '').split(/\s+/)
+    const avatarOf = (card) => findHost(card, (node) => classTokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarOf(cardA).props['data-active'], 'true')
+    assert.equal(avatarOf(cardA).props.disabled, true)
+    assert.equal(avatarOf(cardA).props['aria-label'], '当前账号 · 网页登录')
+    assert.equal(avatarOf(cardB).props['data-active'], 'false')
+    assert.equal(avatarOf(cardB).props.disabled, true, 'login-invalid accounts cannot be switched to')
+    assert.equal(avatarOf(cardB).props['aria-label'], '当前状态暂不可切换 · 桌面端')
+    assert.equal(avatarOf(cardC).props['data-active'], 'false')
+    assert.equal(avatarOf(cardC).props.disabled, true, 'cooling accounts cannot be switched to')
+    assert.equal(avatarOf(cardC).props['aria-label'], '当前状态暂不可切换 · 网页登录')
+    assert.equal(avatarOf(cardD).props['data-active'], 'false')
+    assert.equal(avatarOf(cardD).props.disabled, false, 'a renewing but still eligible standby can be switched to')
+    assert.equal(avatarOf(cardD).props['aria-label'], '切换为当前账号 · 桌面端 · ' + ids.D)
+    for (const card of [cardA, cardB, cardC, cardD]) {
+      const header = findHost(card, (node) => node.tag === 'header')[0]
+      assert.equal(findHost(header, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').startsWith('移除')).length, 0)
+    }
+    // Direct handler invocation confirms the guard, not only the native disabled attribute.
+    avatarOf(cardA).props.onClick()
+    avatarOf(cardB).props.onClick()
+    avatarOf(cardC).props.onClick()
+    await flush(1)
+    assert.equal(calls.filter((call) => call.suffix === '/account/active').length, 0, 'active, login-invalid and cooling icons never POST a switch request')
     assert.ok(textOf(cardD).includes('可提前续期（复用已打开的专用登录浏览器）'))
     assert.ok(textOf(cardD).includes('预计到期：'))
     assert.ok(textOf(cardD).includes('登录过期时间：'))
@@ -1181,27 +1338,36 @@ test('Account cards keep routing warnings and collapsible details, move removal 
     assert.ok(textOf(cardB).includes('登录过期时间未知'))
     assert.ok(textOf(cardA).includes('续期提示：专用登录浏览器当前不可用，稍后自动重试。'))
 
-    // Quota is the only metric tile; details stay native/collapsed and contain no points or duplicate removal controls.
+    // Quota total is the last header block; details stay native/collapsed and own the removal danger zone.
     assert.equal(findHost(cardA, (node) => node.tag === 'details').length, 1)
     assert.equal(findHost(cardA, (node) => node.tag === 'details')[0].children[0].props.open, undefined)
     assert.equal(textOf(findHost(cardA, (node) => node.tag === 'summary')[0]), '更多明细')
     const metricTiles = findHost(cardA, (node) => node.tag === 'div' && String(node.props.className || '').split(/\s+/).includes('dbw-acc-metric'))
     assert.equal(metricTiles.length, 0, 'the old two-metric layout is gone')
     const main = findHost(cardA, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(textOf(main).includes('剩余额度') && textOf(main).includes('6,705'))
+    assert.ok(classTokens(main).includes('dbw-acc-head-quota') && !textOf(main).includes('剩余总额度') && textOf(main).includes('6,705'))
     assert.equal(findHost(cardA, (node) => node.props['data-metric'] === 'points').length, 0)
     const detailBody = findHost(cardA, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-detail-body'))[0]
     assert.ok(detailBody && textOf(detailBody).includes('总额 6,900'))
     assert.equal(textOf(detailBody).includes('点数记录'), false)
-    assert.equal(findHost(detailBody, (node) => String(node.props.className || '').split(/\s+/).includes('dbw-acc-danger-zone')).length, 0)
-    assert.equal(findHost(cardA, (node) => node.tag === 'button' && String(node.props.className || '').split(/\s+/).includes('dbw-acc-btn-danger')).length, 0)
+    const danger = findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-danger-zone'))
+    assert.equal(danger.length, 1)
+    assert.equal(danger[0].props.role, 'group')
+    assert.equal(danger[0].props['aria-label'], '移除账号')
+    assert.ok(textOf(danger[0]).includes('移除账号') && textOf(danger[0]).includes('移除后该账号的缓存额度与点数会被清除。'))
+    const removeA = buttonByAria(danger[0], '移除 · ' + ids.A)
+    assert.ok(classTokens(removeA).includes('dbw-acc-btn-danger'))
+    assert.equal(textOf(removeA), '移除')
 
-    // Set-default remains available only for eligible standby accounts; the active row has none.
-    assert.equal(findHost(cardA, (node) => node.tag === 'button' && node.props['aria-label'] === '设为默认 · ' + ids.A).length, 0)
-    assert.equal(findHost(cardB, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').startsWith('设为默认')).length, 0)
-    assert.equal(findHost(cardC, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').startsWith('设为默认')).length, 0)
-    assert.ok(buttonByAria(cardD, '设为默认 · ' + ids.D))
-    assert.equal(findButton(cardD, '设为默认').props.disabled, false)
+    // No footer set-default buttons exist; only the eligible standby icons are enabled switch controls.
+    for (const card of [cardA, cardB, cardC, cardD]) {
+      const footerActions = findHost(card, (node) => classTokens(node).includes('dbw-acc-actions'))[0]
+      assert.deepEqual(findHost(footerActions, (node) => node.tag === 'button').map((node) => textOf(node)), ['刷新额度'])
+      assert.equal(findHost(card, (node) => node.tag === 'button' && (textOf(node).includes('设为默认') || String(node.props['aria-label'] || '').startsWith('设为默认'))).length, 0)
+    }
+    assert.equal(findHost(cardD, (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0].props.disabled, false)
+    assert.equal(findHost(cardB, (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0].props.disabled, true)
+    assert.equal(findHost(cardC, (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0].props.disabled, true)
 
     const checkbox = findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')[0]
     assert.equal(checkbox.props['aria-checked'], 'true')
@@ -1213,7 +1379,7 @@ test('Account cards keep routing warnings and collapsible details, move removal 
     assert.ok(textOf(tree).includes('自动切换 · 已关闭'))
     assert.equal(findHost(tree, (node) => node.tag === 'button' && node.props.role === 'switch')[0].props['aria-checked'], 'false')
 
-    // Removal is a two-step action in the top-right corner of the card, still carrying the complete id.
+    // Removal is a two-step action inside details, carrying the complete id.
     let refreshedCardC = accountCard(tree, ids.C)
     buttonByAria(refreshedCardC, '移除 · ' + ids.C).props.onClick()
     await flush(1)
@@ -1222,7 +1388,8 @@ test('Account cards keep routing warnings and collapsible details, move removal 
     assert.equal(calls.filter((call) => call.suffix === '/accounts' && call.method === 'DELETE').length, 0, 'first click only arms confirmation')
     const armed = buttonByAria(refreshedCardC, '再次点击确认移除 · ' + ids.C)
     assert.ok(String(armed.props.className).includes('is-armed'))
-    assert.equal(textOf(armed), '确认删除')
+    assert.equal(textOf(armed), '再次点击确认移除')
+    assert.ok(classTokens(armed).includes('dbw-acc-btn-danger'))
     armed.props.onClick()
     await flush()
     assert.deepEqual(calls.filter((call) => call.suffix === '/accounts' && call.method === 'DELETE').at(-1).body, { id: ids.C })
@@ -1277,18 +1444,84 @@ test('quota burn bars apply the 30 percent and 24 hour thresholds and derive per
       else assert.equal(bar.props['aria-valuetext'], entry.now + '%')
       if (entry.id === '1000000000000006') {
         const main = findHost(card, (node) => node.props['data-metric'] === 'quota')[0]
-        assert.ok(String(main.props.className).includes('is-empty'), 'no absolute balance is fabricated for a percentage-only window')
-        assert.ok(textOf(main).includes('未返回'))
+        assert.equal(String(main.props.className).includes('is-empty'), false, 'a single percentage-only window yields a real remaining percentage rather than a muted placeholder')
+        assert.ok(textOf(main).includes('81%') && !textOf(main).includes('未返回'))
+        assert.equal(bar.props['aria-valuenow'], 81, 'header percentage and burn bar agree')
+        assert.ok(text.includes('未返回'), 'the source row still reports the missing absolute balance')
         assert.ok(text.includes('已用 19%'))
         assert.ok(text.includes('到期 '))
       }
       if (entry.id === '1000000000000007') assert.ok(text.includes('到期时间未知'))
-      assert.equal(text.includes('点数'), false)
+      assert.equal(text.includes('点数/技能') || text.includes('点数记录') || text.includes('刷新点数'), false, 'points metrics stay hidden even though removal hint mentions cached points')
     }
   })
 })
 
-test('Account presentation uses scoped DSH theme tokens, semantic green/red bars, accessible controls and responsive compact rules', async () => {
+test('header shows a remaining percentage only for one valid percentage-only window and preserves numeric balances and ambiguous missing states', async () => {
+  const monthly = (percent, extra = {}) => ({ name: '月度额度', windowType: '4', total: null, used: null, remaining: null, percent, endTime: null, ...extra })
+  const cases = [
+    { id: '2000000000000001', label: 'used 19 percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(19)] }, shown: '81%', muted: false },
+    { id: '2000000000000002', label: 'used 0 percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(0)] }, shown: '100%', muted: false },
+    { id: '2000000000000003', label: 'used 100 percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(100)] }, shown: '0%', muted: false },
+    { id: '2000000000000004', label: 'decimal rounds up', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(19.4)] }, shown: '81%', muted: false },
+    { id: '2000000000000005', label: 'decimal rounds down', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(19.6)] }, shown: '80%', muted: false },
+    { id: '2000000000000006', label: 'missing percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(null)] }, shown: '未返回', muted: true },
+    { id: '2000000000000007', label: 'negative percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(-1)] }, shown: '未返回', muted: true },
+    { id: '2000000000000008', label: 'percent above 100', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(100.1)] }, shown: '未返回', muted: true },
+    { id: '2000000000000009', label: 'no windows', quota: { remainingAmount: null, totalAmount: null, windows: [] }, shown: '未返回', muted: true },
+    { id: '2000000000000010', label: 'two percentage windows', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(19), { ...monthly(20), name: '每日额度', windowType: '' }] }, shown: '未返回', muted: true },
+    { id: '2000000000000011', label: 'two windows only one valid percent', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(19), monthly(null)] }, shown: '未返回', muted: true },
+    { id: '2000000000000012', label: 'absolute balance plus percent', quota: { remainingAmount: 500, totalAmount: 1000, windows: [monthly(50, { total: 1000, used: 500, remaining: 500 })] }, shown: '500', muted: false, numeric: true },
+    { id: '2000000000000013', label: 'zero absolute balance stays numeric zero', quota: { remainingAmount: 0, totalAmount: 1000, windows: [monthly(100, { total: 1000, used: 1000, remaining: 0 })] }, shown: '0', muted: false, numeric: true },
+    { id: '2000000000000014', label: 'absolute balances sum across windows', quota: { remainingAmount: null, totalAmount: null, windows: [monthly(70, { total: 1000, used: 700, remaining: 300 }), { ...monthly(80, { total: 1000, used: 800, remaining: 200 }), name: '每日额度' }] }, shown: '500', muted: false, numeric: true },
+  ]
+  await withClient('zh', null, async ({ renderSettings, fixtures }) => {
+    fixtures.status.pool = cases.map((entry, index) => ({
+      id: entry.id, source: index % 2 ? 'desktop' : 'web', disabled: false, cooldown: null, active: index === 0,
+      inPool: true, eligible: true, status: { code: index === 0 ? 'active' : 'standby', reasonCode: '' },
+      login: { state: 'valid', reasonCode: '', expiresAt: null, proactive: false, browserBacked: false },
+      readings: {
+        quota: { value: { ...entry.quota, fetchedAt: 1700000000000 }, error: '', at: 1700000000000, errorAt: 0 },
+        points: null,
+      },
+    }))
+    renderSettings()
+    await flush()
+    const tree = renderSettings()
+    const tokens = (node) => String(node.props && node.props.className || '').split(/\s+/)
+    for (const entry of cases) {
+      const card = accountCard(tree, entry.id)
+      const header = findHost(card, (node) => node.props['data-metric'] === 'quota')[0]
+      const text = textOf(header)
+      assert.ok(tokens(header).includes('dbw-acc-head-quota'), entry.label + ': header quota block')
+      assert.equal(header.props.role, 'group', entry.label)
+      assert.equal(header.props['aria-label'], '剩余总额度', entry.label + ': accessible name stays even without a visible label')
+      assert.equal(findHost(header, (node) => tokens(node).includes('dbw-acc-quota-label')).length, 0, entry.label + ': no visible label returns')
+      const valueNode = findHost(header, (node) => tokens(node).includes('dbw-acc-quota-value'))[0]
+      assert.equal(textOf(valueNode), entry.shown, entry.label + ': exact header value')
+      assert.equal(tokens(header).includes('is-empty'), entry.muted, entry.label + ': muted only without a usable value')
+      assert.ok(text.includes('读取于 '), entry.label + ': reading time remains')
+      assert.equal(text.includes('剩余总额度'), false, entry.label + ': the label text itself stays hidden')
+      if (entry.numeric) assert.equal(text.includes('%'), false, entry.label + ': absolute balances never switch to a percentage')
+      if (entry.muted) assert.ok(text.includes('未返回'), entry.label)
+      if (entry.quota.windows.length === 0) {
+        assert.equal(findHost(card, (node) => tokens(node).includes('dbw-acc-quota-source')).length, 0, entry.label + ': no empty source row appears')
+        continue
+      }
+      const source = findHost(card, (node) => tokens(node).includes('dbw-acc-quota-source'))[0]
+      assert.ok(source, entry.label + ': the window detail remains visible')
+      if (entry.id === '2000000000000001') {
+        assert.ok(textOf(source).includes('未返回'), 'source details keep the upstream missing absolute balance')
+        assert.ok(textOf(source).includes('已用 19%'))
+        const bar = findHost(source, (node) => node.props.role === 'progressbar')[0]
+        assert.equal(bar.props['aria-valuenow'], 81, 'header and bar both express 81 percent remaining')
+        assert.equal(bar.props['aria-valuetext'], '81%')
+      }
+    }
+  })
+})
+
+test('Account presentation uses scoped theme tokens, green active and gray inactive icons, right-aligned header totals, accessible danger controls and responsive compact rules', async () => {
   await withClient('zh', null, async ({ renderSettings, fixtures }) => {
     const futureExpiry = Date.now() + 30 * 24 * 60 * 60 * 1000
     fixtures.status.pool[3].readings.quota = {
@@ -1318,7 +1551,10 @@ test('Account presentation uses scoped DSH theme tokens, semantic green/red bars
       assert.equal(css.toLowerCase().includes(oldColor), false, 'legacy hard-coded palette leaked into account styles: ' + oldColor)
     }
     assert.ok(css.includes('.dbw-acc-card') && css.includes('.dbw-acc-btn-primary') && css.includes('.dbw-acc-switch-control'))
-    assert.ok(css.includes('.dbw-acc-rename-input') && css.includes('.dbw-acc-delete') && css.includes('.dbw-acc-quota-source') && css.includes('.dbw-acc-burn-fill'))
+    assert.ok(css.includes('.dbw-acc-rename-input') && css.includes('.dbw-acc-head-quota') && css.includes('.dbw-acc-quota-source') && css.includes('.dbw-acc-burn-fill'))
+    for (const obsolete of ['.dbw-acc-status', '.dbw-acc-delete', '.dbw-acc-head-actions', '.dbw-acc-quota-main', '.dbw-acc-avatar[data-source=']) {
+      assert.equal(css.includes(obsolete), false, 'obsolete card selector remains in CSS: ' + obsolete)
+    }
     assert.ok(css.includes(':focus-visible') && css.includes('prefers-reduced-motion: reduce'), 'keyboard focus and reduced-motion safeguards are declared')
     assert.ok(css.includes('@media (hover: hover)') && css.includes('grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));'), 'hover states and an adaptive multi-column grid are declared')
     assert.ok(ruleBody('.dbw-acc-grid').includes('gap: 12px'))
@@ -1326,22 +1562,45 @@ test('Account presentation uses scoped DSH theme tokens, semantic green/red bars
     for (const declaration of ['gap: 10px', 'padding: 14px', 'border-radius: 14px']) {
       assert.ok(cardRule.includes(declaration), 'account card is missing declaration: ' + declaration)
     }
-    assert.ok(ruleBody('.dbw-acc-avatar').includes('width: 36px') && ruleBody('.dbw-acc-avatar').includes('height: 36px'))
-    assert.ok(ruleBody('.dbw-acc-real-id').includes('font-family: ui-monospace'))
-    assert.ok(ruleBody('.dbw-acc-quota-value').includes('font-size: 24px'), 'primary quota value uses the prominent 24px size')
-    assert.ok(ruleBody('.dbw-acc-quota-main.is-empty .dbw-acc-quota-value').includes('font-size: 12px'), 'missing quota collapses into a low-noise placeholder')
+    const avatarRule = ruleBody('.dbw-acc-avatar')
+    for (const declaration of ['width: 36px', 'height: 36px', 'padding: 0', 'border: 0', 'cursor: pointer', 'color: var(--dbw-text-3)']) {
+      assert.ok(avatarRule.includes(declaration), 'switchable avatar is missing declaration: ' + declaration)
+    }
+    const activeAvatarRule = ruleBody('.dbw-acc-avatar[data-active="true"]')
+    assert.ok(activeAvatarRule.includes('color: var(--dbw-success)'), 'active web/desktop/unknown icons all use the green success token')
+    assert.ok(activeAvatarRule.includes('background: color-mix(in srgb, var(--dbw-success) 10%'), 'active icon gets only a subtle green-tinted background')
+    assert.ok(ruleBody('.dbw-acc-avatar[data-active="false"]:hover:not(:disabled)').includes('color: var(--dbw-text-2)'))
+    assert.ok(ruleBody('.dbw-acc-avatar[data-active="false"]:active:not(:disabled)').includes('background: var(--dbw-active)'))
+    assert.ok(ruleBody('.dbw-acc-avatar[data-active="false"]:disabled').includes('opacity: .5'), 'unavailable inactive icons are still gray but muted')
+    assert.ok(ruleBody('.dbw-acc-avatar:focus-visible').includes('outline: 2px solid'))
+    const headerRule = ruleBody('.dbw-acc-head')
+    assert.ok(headerRule.includes('justify-content: space-between') && headerRule.includes('gap: 10px'))
+    const headQuotaRule = ruleBody('.dbw-acc-head-quota')
+    for (const declaration of ['flex: 0 0 auto', 'max-width: 48%', 'flex-direction: column', 'align-items: flex-end', 'text-align: right']) {
+      assert.ok(headQuotaRule.includes(declaration), 'header total quota is missing declaration: ' + declaration)
+    }
+    assert.equal(css.includes('.dbw-acc-quota-label'), false, 'obsolete visible quota label styles are removed')
+    assert.ok(ruleBody('.dbw-acc-avatar').includes('width: 36px') && ruleBody('.dbw-acc-real-id').includes('font-family: ui-monospace'))
+    assert.ok(ruleBody('.dbw-acc-quota-value').includes('font-size: 24px'), 'header remaining total uses the prominent 24px size')
+    assert.ok(ruleBody('.dbw-acc-head-quota.is-empty .dbw-acc-quota-value').includes('font-size: 12px'), 'missing quota collapses into a low-noise header placeholder')
     assert.ok(ruleBody('.dbw-acc-quota-source').includes('--dbw-tone: var(--dbw-success)'), 'healthy bars use the success token')
     assert.ok(ruleBody('.dbw-acc-quota-source[data-tone="error"]').includes('--dbw-tone: var(--dbw-error)'), 'urgent bars use the error token')
     assert.ok(ruleBody('.dbw-acc-burn-fill').includes('background: var(--dbw-tone)') && ruleBody('.dbw-acc-burn-fill').includes('height: 100%'))
-    assert.ok(ruleBody('.dbw-acc-delete').includes('min-width: 32px') && ruleBody('.dbw-acc-delete').includes('height: 32px'), 'delete keeps an accessible hit area')
     assert.ok(ruleBody('.dbw-acc-btn').includes('height: 28px'), 'card action buttons keep a compact height')
     assert.ok(ruleBody('.dbw-acc-btn-refresh').includes('background: var(--dbw-subtle)'))
+    assert.ok(ruleBody('.dbw-acc-btn-danger').includes('height: 28px') && ruleBody('.dbw-acc-btn-danger').includes('color: var(--dbw-error)'))
+    assert.ok(ruleBody('.dbw-acc-btn:active:not(:disabled)').includes('background: var(--dbw-active)'))
+    assert.ok(ruleBody('.dbw-acc-btn-danger:hover:not(:disabled)').includes('color: var(--dbw-error)'))
+    assert.ok(ruleBody('.dbw-acc-btn-danger:active:not(:disabled)').includes('color: var(--dbw-error)'))
+    assert.ok(ruleBody('.dbw-acc-btn-danger.is-armed').includes('font-weight: 600'))
+    assert.ok(ruleBody('.dbw-acc-danger-zone').includes('border-top: 1px solid var(--dbw-hairline)'))
+    assert.ok(ruleBody('.dbw-acc-danger-hint').includes('color: var(--dbw-text-3)'))
     assert.ok(ruleBody('.dbw-acc-foot').includes('justify-content: space-between'))
     assert.ok(ruleBody('.dbw-acc-actions').includes('justify-content: flex-end'))
     const narrowCss = css.slice(css.indexOf('@media (max-width: 460px)'))
     assert.ok(narrowCss.length > 0 && narrowCss.length < css.length, 'narrow-screen overrides are declared')
     assert.ok(ruleBody('.dbw-acc-card', narrowCss).includes('padding: 12px'), 'narrow screens keep the compact card padding')
-    assert.ok(ruleBody('.dbw-acc-quota-value', narrowCss).includes('font-size: 22px'), 'narrow screens scale the primary value down to 22px')
+    assert.ok(ruleBody('.dbw-acc-quota-value', narrowCss).includes('font-size: 22px'), 'narrow screens scale the header total down to 22px')
     assert.ok(ruleBody('.dbw-acc-avatar', narrowCss).includes('width: 34px'))
     assert.ok(css.includes('@keyframes dbw-acc-spin') && !/(?:scale|ripple)\(/.test(css), 'only the target button spinner animates, with no press scale or ripple')
     assert.ok(ruleBody('.dbw-acc-btn:focus-visible, .dbw-acc-btn-primary:focus-visible, .dbw-acc-btn-outline:focus-visible').includes('outline: 2px solid'))
@@ -1356,25 +1615,42 @@ test('Account presentation uses scoped DSH theme tokens, semantic green/red bars
     assert.equal(cardA.props['aria-label'], '网页登录 · abcd1234ef567890')
     assert.ok(textOf(cardA).includes('abcd1234ef567890') && textOf(cardA).includes('设置昵称'))
     assert.equal(textOf(cardA).includes('豆包账号 · abcd1234'), false)
-    const status = findHost(cardA, (node) => classTokens(node).includes('dbw-acc-status'))[0]
-    assert.equal(status.props['data-status'], 'active')
-    assert.equal(textOf(status), '当前激活')
-    assert.ok(findHost(status, (node) => classTokens(node).includes('dbw-acc-status-dot') && node.props['aria-hidden'] === 'true').length === 1)
+    assert.equal(findHost(rootNode, (node) => classTokens(node).includes('dbw-acc-status')).length, 0, 'active badge is completely removed from DOM')
+    assert.equal(textOf(rootNode).includes('当前激活'), false)
+    const avatarA = findHost(cardA, (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0]
+    assert.ok(avatarA, 'the type icon is a native button')
+    assert.equal(avatarA.props['data-active'], 'true')
+    assert.equal(avatarA.props['aria-label'], '当前账号 · 网页登录')
+    assert.equal(avatarA.props.disabled, true)
+    assert.equal(findHost(cardA, (node) => node.props.role === 'img').length, 0, 'icons no longer use the old decorative img role')
+    const avatarB = findHost(cards[1], (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarB.props['data-source'], 'desktop')
+    assert.equal(avatarB.props['data-active'], 'false')
+    assert.equal(avatarB.props['aria-label'], '当前状态暂不可切换 · 桌面端')
+    assert.equal(avatarB.props.disabled, true)
+    const avatarD = findHost(cards[3], (node) => node.tag === 'button' && classTokens(node).includes('dbw-acc-avatar'))[0]
+    assert.equal(avatarD.props['data-active'], 'false')
+    assert.equal(avatarD.props.disabled, false)
+    assert.equal(avatarD.props['aria-label'], '切换为当前账号 · 桌面端 · 0011223344556677')
     const allSvg = findHost(cardA, (node) => node.tag === 'svg')
-    assert.ok(allSvg.length >= 5 && allSvg.every((node) => node.props['aria-hidden'] === 'true'), 'decorative icons never pollute accessible names')
-    assert.equal(findHost(cardA, (node) => node.props.role === 'img' && node.props['aria-label'] === '网页登录').length, 1)
-    const mainA = findHost(cardA, (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(classTokens(mainA).includes('dbw-acc-quota-main') && textOf(mainA).includes('6,705'))
-    assert.ok(findHost(mainA, (node) => classTokens(node).includes('dbw-acc-metric-time')).length === 1, 'reading timestamp is secondary metadata')
+    assert.ok(allSvg.length >= 6 && allSvg.every((node) => node.props['aria-hidden'] === 'true'), 'decorative icons never pollute accessible names')
+    const headerA = findHost(cardA, (node) => node.tag === 'header')[0]
+    assert.equal(headerA.children[0], findHost(cardA, (node) => classTokens(node).includes('dbw-acc-ident'))[0])
+    const mainA = headerA.children[1]
+    assert.equal(mainA, findHost(cardA, (node) => node.props['data-metric'] === 'quota')[0])
+    assert.ok(classTokens(mainA).includes('dbw-acc-head-quota') && !textOf(mainA).includes('剩余总额度') && textOf(mainA).includes('6,705'))
+    assert.equal(mainA.props['aria-label'], '剩余总额度', 'screen readers keep an explicit group name even without a visible label')
+    assert.ok(findHost(mainA, (node) => classTokens(node).includes('dbw-acc-metric-time')).length === 1, 'reading timestamp is secondary metadata under the header total')
     assert.equal(findHost(cardA, (node) => node.tag === 'div' && classTokens(node).includes('dbw-acc-metric')).length, 0)
     const emptyMain = findHost(cards[2], (node) => node.props['data-metric'] === 'quota')[0]
-    assert.ok(classTokens(emptyMain).includes('is-empty'))
+    assert.ok(classTokens(emptyMain).includes('dbw-acc-head-quota') && classTokens(emptyMain).includes('is-empty'))
     const staleError = findHost(cards[3], (node) => classTokens(node).includes('dbw-acc-reading-error'))[0]
     assert.ok(staleError && staleError.props.role === 'status' && findHost(staleError, (node) => node.tag === 'svg').length === 1)
+    assert.equal(headerA.children.some((node) => node === staleError), false, 'quota read errors sit below the header instead of squeezing the total')
     assert.ok(textOf(cards[3]).includes('额度刷新失败：上游限流') && textOf(cards[3]).includes('500'))
     assert.equal(textOf(tree).includes('⚠'), false, 'warning icon is rendered as an accessible decorative SVG, not emoji')
 
-    // Only the dynamic burn-bar width is inline; every color still comes from scoped classes/tokens.
+    // Only dynamic burn-bar widths are inline; every color still comes from scoped classes/tokens.
     const inlineStyled = findHost(rootNode, (node) => node.props && node.props.style)
     assert.ok(inlineStyled.length >= 3, 'burn fills expose their proportional width')
     assert.ok(inlineStyled.every((node) => Object.keys(node.props.style).join(',') === 'width'), 'inline style is limited to dynamic progress width')
@@ -1393,24 +1669,33 @@ test('Account presentation uses scoped DSH theme tokens, semantic green/red bars
     assert.equal(textOf(summaryNode), '更多明细')
     assert.ok(findHost(summaryNode, (node) => classTokens(node).includes('dbw-acc-chevron')).length === 1)
     const details = findHost(cardA, (node) => node.tag === 'details')[0]
+    assert.equal(details.props.open, undefined, 'details stay collapsed by default')
     const detailBody = findHost(details, (node) => classTokens(node).includes('dbw-acc-detail-body'))[0]
-    assert.equal(detailBody.props.open, undefined, 'details stay collapsed by default')
+    assert.ok(detailBody && detailBody.props.open === undefined)
     const windowBlocks = findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-window'))
     assert.equal(windowBlocks.length, 1)
     assert.deepEqual(findHost(windowBlocks[0], (node) => classTokens(node).includes('dbw-acc-window-meta')).length, 1)
     assert.ok(findHost(windowBlocks[0], (node) => classTokens(node).includes('dbw-acc-window-remaining')).length === 1)
-    assert.equal(findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-danger-zone')).length, 0)
+    const danger = findHost(detailBody, (node) => classTokens(node).includes('dbw-acc-danger-zone'))
+    assert.equal(danger.length, 1, 'remove action lives inside the collapsible details body')
+    assert.equal(danger[0].props.role, 'group')
+    const removeA = buttonByAria(danger[0], '移除 · abcd1234ef567890')
+    assert.ok(classTokens(removeA).includes('dbw-acc-btn-danger'))
+    assert.equal(textOf(removeA), '移除')
+    assert.equal(findHost(headerA, (node) => node.tag === 'button' && String(node.props['aria-label'] || '').startsWith('移除')).length, 0, 'no remove control remains in the header')
     assert.equal(findHost(cardA, (node) => node.props.role === 'progressbar').length, 1)
     assert.equal(findHost(cardA, (node) => node.props['aria-label'] === '赠送剩余额度比例').length, 1)
     for (const card of cards) {
       const buttons = findHost(card, (node) => node.tag === 'button')
-      assert.ok(buttons.length >= 3)
-      assert.ok(buttons.every((node) => ['dbw-acc-btn', 'dbw-acc-delete', 'dbw-acc-nickname'].some((name) => classTokens(node).includes(name)) && !node.props.style), 'every card control uses a scoped button style')
+      assert.ok(buttons.length >= 4)
+      assert.ok(buttons.every((node) => ['dbw-acc-btn', 'dbw-acc-avatar', 'dbw-acc-nickname'].some((name) => classTokens(node).includes(name)) && !node.props.style), 'every card control uses a scoped button style')
+      assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node).includes('设为默认')).length, 0, 'no footer set-default button is rendered')
     }
-    assert.ok(findHost(cards[3], (node) => node.tag === 'button' && textOf(node) === '设为默认').length === 1)
-    assert.equal(findHost(cards[0], (node) => node.tag === 'button' && textOf(node) === '设为默认').length, 0)
+    assert.ok(findHost(cards[0], (node) => node.props['aria-current'] === 'true').length === 1, 'only the active account icon is marked current')
+    assert.equal(findHost(cards[3], (node) => node.props['aria-current'] === 'true').length, 0)
   })
 })
+
 
 test('Models tab saves visibility, image declaration, per-model deepThink, efforts and default while hidden options stay preserved', async () => {
   await withClient('zh', null, async ({ renderSettings, switchTo, calls, fixtures }) => {
