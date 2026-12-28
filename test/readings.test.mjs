@@ -18,6 +18,35 @@ test('normalizeQuota extracts remaining/windows', () => {
   assert.equal(q.windows[0].remaining, 80)
 })
 
+test('normalizeQuota parses comma-grouped upstream amounts and distinguishes missing fields from NaN', () => {
+  const actual = normalizeQuota({ data: {
+    quota_remaining_amount: '6,705',
+    member_info: { hasActiveSubscription: false },
+    incentive_quota_section: { window_limit_groups: [{
+      feature_group_name: '活动赠送额度',
+      window_limits: [{ total_amount: '6,900', used_amount: '195', used_percent: 2, window_type: 3, end_time: 1799389430754 }],
+    }] },
+  } })
+  assert.equal(actual.remainingAmount, 6705)
+  assert.equal(actual.totalAmount, null, 'missing top-level total must not be fabricated as zero')
+  assert.equal(actual.windows.length, 1)
+  assert.deepEqual(actual.windows[0], {
+    name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: 1799389430754,
+  })
+  for (const value of [actual.remainingAmount, actual.windows[0].total, actual.windows[0].used, actual.windows[0].remaining, actual.windows[0].percent, actual.windows[0].endTime]) {
+    assert.ok(Number.isFinite(value), 'normalized quota values must serialize as finite numbers')
+  }
+  assert.equal(normalizeQuota({ data: { quota_remaining_amount: '6,705.5' } }).remainingAmount, 6705.5)
+
+  const missing = normalizeQuota({ data: {
+    quota_remaining_amount: '6,70x', quota_total_amount: 'Infinity',
+    window_limits: [{ total_amount: '--', used_amount: '1e309', used_percent: 'NaN%', end_time: 'not-a-time' }],
+  } })
+  assert.equal(missing.remainingAmount, null)
+  assert.equal(missing.totalAmount, null)
+  assert.deepEqual({ total: missing.windows[0].total, used: missing.windows[0].used, remaining: missing.windows[0].remaining, percent: missing.windows[0].percent, endTime: missing.windows[0].endTime }, { total: null, used: null, remaining: null, percent: null, endTime: null })
+})
+
 test('parseChatPageModels extracts office menu entries', () => {
   const menu = { menuConfV2: { mode_list: { item_list: [{ mode_id: '3', default_conversation_mode: 'office', model_list: { item_list: [{ model_item_key: 'work-auto', name: '豆包工作', model_extra_params: { total_window_size: 300000 }, tag_list: [{ tag_text: '倍率 1x' }] }] } }] } } }
   const html = `<html><script>window.__STATE__ = {"modeSelectData":${JSON.stringify(menu)}};</script></html>`
@@ -134,6 +163,31 @@ test('fetchPoints counts points + connectors from data', async () => {
   assert.equal(p.count, 3)
   assert.equal(p.pointsCount, 1)
   assert.equal(p.connectorsCount, 2)
+})
+
+test('fetchPoints keeps point records and skill connectors separate for the real upstream shape', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ code: 0, data: { status: 'complete', points: [], connectors: [{ connector: { name: 'a' } }, { connector: { name: 'b' } }, { connector: { name: 'c' } }, { connector: { name: 'd' } }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const points = await readPoints(account, 'acct-points-shape-' + Date.now(), { fetchImpl })
+  assert.equal(points.available, true)
+  assert.equal(points.pointsCount, 0, 'zero point records is not an unrefreshed reading')
+  assert.equal(points.connectorsCount, 4)
+  assert.equal(points.count, 4, 'legacy total remains compatible but must not be displayed as a point balance')
+  assert.equal(points.status, 'complete')
+})
+
+test('fetchPoints marks an omitted list as unavailable instead of counting it as zero', async () => {
+  const fetchImpl = async () => new Response(JSON.stringify({ data: { status: 'complete', connectors: [{ id: 1 }, { id: 2 }] } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const points = await readPoints(account, 'acct-points-partial-' + Date.now(), { fetchImpl })
+  assert.equal(points.available, true)
+  assert.equal(points.pointsCount, null, 'omitted points must not be fabricated as zero')
+  assert.equal(points.connectorsCount, 2)
+  assert.deepEqual(points.points, [], 'legacy arrays remain compatible')
+
+  const emptyImpl = async () => new Response(JSON.stringify({ data: { status: 'complete' } }), { status: 200, headers: { 'content-type': 'application/json' } })
+  const missing = await fetchPoints(account, { fetchImpl: emptyImpl })
+  assert.equal(missing.available, false)
+  assert.equal(missing.pointsCount, null)
+  assert.equal(missing.connectorsCount, null)
 })
 
 test('failed readings back off briefly and recover on force refresh', async () => {

@@ -268,27 +268,41 @@ function makeFixtures() {
       defaultEffort: 'medium', deepThink: false, autoRelayFallback: true, estimateUsage: true,
     },
     circuit: { open: false }, readings: {
-      quota: { value: { remainingAmount: '88', windows: [{}, {}] } },
-      points: { value: { count: 4 } },
+      quota: { value: { remainingAmount: 6705, totalAmount: null, windows: [{ name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: 1799389430754 }] } },
+      points: { value: { available: true, count: 4, pointsCount: 0, connectorsCount: 4, status: 'complete' } },
     },
     pool: [
       {
         id: 'abcd1234ef567890', source: 'web', disabled: false, cooldown: null, active: true,
         readings: {
-          quota: { value: { remainingAmount: '88', windows: [{}, {}] }, error: '', at: 1700000000000, errorAt: 0 },
-          points: { value: { count: 4 }, error: '', at: 1700000000000, errorAt: 0 },
+          quota: { value: { remainingAmount: 6705, totalAmount: null, windows: [{ name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: 1799389430754 }], fetchedAt: 1700000000000 }, error: '', at: 1700000000000, errorAt: 0 },
+          points: { value: { available: true, count: 4, pointsCount: 0, connectorsCount: 4, status: 'complete' }, error: '', at: 1700000000000, errorAt: 0 },
         },
       },
       {
         id: '0123456789abcdef', source: 'desktop', disabled: true, cooldown: null, active: false,
         readings: {
-          quota: { value: { remainingAmount: '21', windows: [{}] }, error: '', at: 1700000001000, errorAt: 0 },
-          points: { value: { count: 7 }, error: '点数读取暂时失败', at: 1700000001000, errorAt: 1700000002000 },
+          quota: { value: { remainingAmount: 2100, totalAmount: 2100, windows: [{ name: '每日额度', total: 2100, used: 0, remaining: 2100, percent: 0, endTime: 1799389430754 }], fetchedAt: 1700000001000 }, error: '', at: 1700000001000, errorAt: 0 },
+          points: { value: { available: true, count: 7, pointsCount: 3, connectorsCount: 4, status: 'complete' }, error: '点数读取暂时失败', at: 1700000001000, errorAt: 1700000002000 },
         },
       },
       {
         id: 'fedcba9876543210', source: 'web', disabled: false, cooldown: null, active: false,
-        readings: { quota: null, points: { value: null, error: '点数尚未读取', at: 0, errorAt: 1700000003000 } },
+        readings: {
+          quota: { value: { remainingAmount: null, totalAmount: null, windows: [], fetchedAt: 1700000003000 }, error: '', at: 1700000003000, errorAt: 0 },
+          points: { value: { available: false, count: 0 }, error: '', at: 1700000003000, errorAt: 0 },
+        },
+      },
+      {
+        id: '0011223344556677', source: 'desktop', disabled: false, cooldown: null, active: false,
+        readings: { quota: null, points: { value: null, error: '点数接口返回 HTTP 429', at: 0, errorAt: 1700000004000 } },
+      },
+      {
+        id: '8899aabbccddeeff', source: 'web', disabled: false, cooldown: null, active: false,
+        readings: {
+          quota: { value: { remainingAmount: null, totalAmount: null, windows: [{ name: '每日赠送', total: null, used: null, remaining: 850, percent: null, endTime: null }], fetchedAt: 1700000005000 }, error: '', at: 1700000005000, errorAt: 0 },
+          points: { value: { available: true, count: 4, pointsCount: null, connectorsCount: 4, points: [], connectors: [{}, {}, {}, {}], status: 'complete' }, error: '', at: 1700000005000, errorAt: 0 },
+        },
       },
     ],
     modelCount: 2,
@@ -451,11 +465,11 @@ test('client.js loads via window.__ModuleLoader__ and registers localized settin
 test('settings page exposes five localized tabs and keeps account functions under Account', async () => {
   for (const [localeId, labels, expected] of [
     ['zh', ['账号', '模型', '能力', '诊断', 'SDK'], {
-      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '额度：套餐剩余 88', current: '当前账号',
+      login: '账号登录与身份认证', browser: '唤醒浏览器扫码登录', pool: '账号池', quota: '剩余额度：6,705', current: '当前账号',
       models: '支持图片', diagnostics: '上一轮请求', sdk: 'CLI 命令', imageNotice: '仅向宿主声明模型能力',
     }],
     ['en', ['Account', 'Models', 'Capabilities', 'Diagnostics', 'SDK'], {
-      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Quota: plan remaining 88', current: 'Current account',
+      login: 'Account sign-in and identity', browser: 'Open browser QR login', pool: 'Account pool', quota: 'Remaining quota: 6,705', current: 'Current account',
       models: 'Allow image attachments', diagnostics: 'Last request', sdk: 'CLI commands', imageNotice: 'only declares model capability',
     }],
   ]) {
@@ -555,27 +569,55 @@ test('Account pool shows each account own quota and points, refreshes only its t
     let cardA = cardOf(tree, 'abcd1234')
     let cardB = cardOf(tree, '01234567')
     let cardC = cardOf(tree, 'fedcba98')
-    assert.ok(cardA && cardB && cardC, 'each account must have its own card')
+    let cardD = cardOf(tree, '00112233')
+    let cardE = cardOf(tree, '8899aabb')
+    assert.ok(cardA && cardB && cardC && cardD && cardE, 'each account must have its own card')
     const textA = textOf(cardA)
     const textB = textOf(cardB)
     const textC = textOf(cardC)
+    const textD = textOf(cardD)
+    const textE = textOf(cardE)
     assert.ok(textA.includes('当前账号'))
-    assert.ok(textA.includes('额度：套餐剩余 88 · 额度窗口 2 个'))
-    assert.ok(textA.includes('点数/技能：4'))
-    assert.ok(textA.includes('更新于'))
+    assert.ok(textA.includes('剩余额度：6,705'))
+    assert.ok(!textA.includes('套餐剩余'), 'gift/other quota must not be mislabeled as a plan balance')
+    assert.ok(textA.includes('额度窗口（1）'))
+    assert.ok(textA.includes('活动赠送额度: 剩余 6,705 · 总额 6,900 · 已用 195 · 上游比例 2% · 到期 '))
+    assert.ok(textA.includes('点数记录：0 条 · 技能/连接器：4 个'))
+    assert.ok(textA.includes('读取于 '))
+    assert.equal(textA.includes('更新于'), false, 'the timestamp is when the host read the snapshot, not an upstream update')
     assert.equal(textA.includes('当前账号') && textOf(tree).split('当前账号').length - 1, 1, 'only the active account is marked current')
     assert.ok(!textB.includes('当前账号'), 'reading values or active state must not leak from A to B')
-    assert.ok(!textB.includes('剩余 88') && !textB.includes('点数/技能：4'))
+    assert.ok(!textB.includes('6,705') && !textB.includes('点数记录：0 条'))
+    assert.ok(!textA.includes('2,100'))
     assert.ok(textB.includes('（禁用）'))
-    assert.ok(textB.includes('额度：套餐剩余 21 · 额度窗口 1 个'))
-    assert.ok(textB.includes('点数/技能：7'))
+    assert.ok(textB.includes('剩余额度：2,100'))
+    assert.ok(textB.includes('每日额度: 剩余 2,100 · 总额 2,100 · 已用 0 · 上游比例 0%'))
+    assert.ok(textB.includes('点数记录：3 条 · 技能/连接器：4 个'))
     assert.ok(textB.includes('⚠ 读取失败：点数读取暂时失败'), 'stale points must stay visible together with their error')
-    assert.ok(textC.includes('未刷新'))
-    assert.ok(textC.includes('点数/技能：未刷新'))
-    assert.ok(textC.includes('⚠ 读取失败：点数尚未读取'))
-    assert.ok(!textC.includes('点数/技能：7'))
+
+    // A successful snapshot with absent upstream fields is not "not refreshed".
+    assert.ok(textC.includes('剩余额度：上游未返回'))
+    assert.ok(textC.includes('点数记录：上游未返回 · 技能/连接器：上游未返回'))
+    assert.ok(textC.includes('读取于 '))
+    assert.equal(textC.includes('未刷新'), false, 'a successful response with missing fields must say upstream did not return them')
+    assert.equal(textC.includes('暂无可用数据'), false)
+
+    // No snapshot is unrefreshed; an error without an old value is unavailable, with its actual error.
+    assert.ok(textD.includes('额度：未刷新，点击「刷新额度」读取。'))
+    assert.ok(textD.includes('暂无可用数据'))
+    assert.ok(textD.includes('⚠ 读取失败：点数接口返回 HTTP 429'))
+    assert.equal(textD.includes('点数记录：'), false, 'a failed read without a value must not fabricate zero counts')
+
+    // Missing subfields are omitted rather than zero-filled; a lone window can supply its own remaining value.
+    assert.ok(textE.includes('剩余额度：850'))
+    assert.ok(textE.includes('每日赠送: 剩余 850'))
+    assert.equal(textE.includes('总额'), false)
+    assert.equal(textE.includes('已用'), false)
+    assert.equal(textE.includes('上游比例'), false)
+    assert.equal(textE.includes('到期'), false)
+    assert.ok(textE.includes('点数记录：上游未返回 · 技能/连接器：4 个'), 'an explicit missing count must not fall back to the empty compatibility array')
     assert.equal(textOf(tree).includes('只读额度与点数'), false, 'the old aggregate quota/points card must be removed')
-    for (const card of [cardA, cardB, cardC]) {
+    for (const card of [cardA, cardB, cardC, cardD, cardE]) {
       assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新额度').length, 1)
       assert.equal(findHost(card, (node) => node.tag === 'button' && textOf(node) === '刷新点数').length, 1)
     }
@@ -592,14 +634,15 @@ test('Account pool shows each account own quota and points, refreshes only its t
     assert.ok(pendingButtons.every((node) => node.props.disabled), 'the targeted row shows pending and cannot be double-submitted')
     cardA = cardOf(tree, 'abcd1234')
     assert.ok(findHost(cardA, (node) => node.tag === 'button').every((node) => node.props.disabled), 'other account operations wait for the in-flight refresh')
-    gates[0].resolve({ status: 200, text: async () => JSON.stringify({ ok: true, kind: 'quota', accountId: idB, value: { remainingAmount: '19', windows: [{}, {}] } }) })
+    gates[0].resolve({ status: 200, text: async () => JSON.stringify({ ok: true, kind: 'quota', accountId: idB, value: { remainingAmount: 1900, totalAmount: 2000, windows: [{ name: '每日额度', total: 2000, used: 100, remaining: 1900, percent: 5, endTime: 1799389430754 }] } }) })
     await flush()
     tree = renderSettings()
     cardA = cardOf(tree, 'abcd1234')
     cardB = cardOf(tree, '01234567')
-    assert.ok(textOf(cardB).includes('额度：套餐剩余 19 · 额度窗口 2 个'))
-    assert.ok(textOf(cardB).includes('点数/技能：7'))
-    assert.ok(textOf(cardA).includes('额度：套餐剩余 88 · 额度窗口 2 个'), 'refreshing B must leave A cached reading untouched')
+    assert.ok(textOf(cardB).includes('剩余额度：1,900'))
+    assert.ok(textOf(cardB).includes('每日额度: 剩余 1,900 · 总额 2,000 · 已用 100 · 上游比例 5% · 到期 '))
+    assert.ok(textOf(cardB).includes('点数记录：3 条 · 技能/连接器：4 个'))
+    assert.ok(textOf(cardA).includes('剩余额度：6,705'), 'refreshing B must leave A cached reading untouched')
     assert.ok(textOf(tree).includes('已完成'))
     assert.equal(calls.filter((call) => call.suffix === '/status' && call.method === 'GET').length >= 2, true)
 
@@ -610,12 +653,13 @@ test('Account pool shows each account own quota and points, refreshes only its t
     tree = renderSettings()
     cardA = cardOf(tree, 'abcd1234')
     cardB = cardOf(tree, '01234567')
-    assert.ok(textOf(cardB).includes('点数/技能：7'))
+    assert.ok(textOf(cardB).includes('点数记录：3 条 · 技能/连接器：4 个'))
     assert.ok(textOf(cardB).includes('⚠ 读取失败：点数刷新失败：上游限流'))
-    assert.ok(textOf(cardA).includes('点数/技能：4'))
+    assert.ok(textOf(cardA).includes('点数记录：0 条 · 技能/连接器：4 个'))
     assert.equal(textOf(cardA).includes('上游限流'), false)
     assert.equal(textOf(tree).includes('点数刷新失败：上游限流'), true, 'the failed operation is also reported')
     assert.equal(fixtures.status.pool.find((row) => row.id === idB).readings.points.value.count, 7)
+    assert.equal(fixtures.status.pool.find((row) => row.id === idB).readings.points.value.pointsCount, 3)
 
     // Switch/remove actions carry the full opaque account id rather than a display prefix.
     findButton(cardB, '设为当前').props.onClick()

@@ -42,7 +42,7 @@ test('account pool exposes independent quota and points cached per account, with
         const count = uid === '100000000201' ? 1 : 2
         return new Response(JSON.stringify({ code: 0, data: { points: Array.from({ length: count }, (_, i) => ({ id: 'p' + i })) } }), { status: 200, headers: { 'content-type': 'application/json' } })
       }
-      return new Response(JSON.stringify({ code: 0, data: { quota_remaining_amount: uid === '100000000201' ? 11 : 22, quota_total_amount: 100 } }), { status: 200, headers: { 'content-type': 'application/json' } })
+      return new Response(JSON.stringify({ code: 0, data: { quota_remaining_amount: uid === '100000000201' ? '1,011' : '2,022', quota_total_amount: '3,000' } }), { status: 200, headers: { 'content-type': 'application/json' } })
     }
     plugin.adapter.fetchImpl = async (url, init = {}) => {
       const cookie = String(init.headers?.cookie || init.headers?.Cookie || '')
@@ -66,14 +66,14 @@ test('account pool exposes independent quota and points cached per account, with
     assert.equal(quotaB.status, 200)
     assert.equal(quotaB.body.ok, true)
     assert.equal(quotaB.body.accountId, idB)
-    assert.equal(quotaB.body.value.remainingAmount, 22)
+    assert.equal(quotaB.body.value.remainingAmount, 2022)
     assert.deepEqual(calls.map((c) => c.uid), ['100000000202'])
     assert.ok(calls[0].path.includes('/quota/summary'))
 
     let status = await call('/status')
     let rowA = status.body.pool.find((row) => row.id === idA)
     let rowB = status.body.pool.find((row) => row.id === idB)
-    assert.equal(rowB.readings.quota.value.remainingAmount, 22)
+    assert.equal(rowB.readings.quota.value.remainingAmount, 2022)
     assert.equal(rowB.readings.quota.error, '')
     assert.ok(rowB.readings.quota.at > 0)
     assert.equal(rowB.readings.points, null)
@@ -90,7 +90,7 @@ test('account pool exposes independent quota and points cached per account, with
     rowB = status.body.pool.find((row) => row.id === idB)
     assert.equal(rowA.readings.points.value.count, 1)
     assert.equal(rowA.readings.quota, null)
-    assert.equal(rowB.readings.quota.value.remainingAmount, 22)
+    assert.equal(rowB.readings.quota.value.remainingAmount, 2022)
     assert.equal(rowB.readings.points, null)
     assert.equal(status.body.readings.points.value.count, 1)
 
@@ -112,7 +112,7 @@ test('account pool exposes independent quota and points cached per account, with
     status = await call('/status')
     rowA = status.body.pool.find((row) => row.id === idA)
     rowB = status.body.pool.find((row) => row.id === idB)
-    assert.equal(rowB.readings.quota.value.remainingAmount, 22)
+    assert.equal(rowB.readings.quota.value.remainingAmount, 2022)
     assert.match(rowB.readings.quota.error, /上游额度暂时不可用/)
     assert.equal(rowA.readings.quota, null)
     assert.equal(rowA.readings.points.value.count, 1)

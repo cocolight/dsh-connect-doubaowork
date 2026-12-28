@@ -63,7 +63,25 @@ window.__ModuleLoader__.load({
       remove: '移除',
       accountQuotaLine: '额度：套餐剩余 {remaining} · 额度窗口 {windows} 个',
       accountPointsLine: '点数/技能：{points}',
-      readingUpdatedAt: '更新于 {time}',
+      remainingQuota: '剩余额度：{remaining}',
+      quotaUpstreamMissing: '上游未返回',
+      quotaNotFetched: '额度：未刷新，点击「刷新额度」读取。',
+      pointsNotFetched: '点数与技能：未刷新，点击「刷新点数」读取。',
+      pointsUpstreamMissing: '点数与技能：上游未返回相应列表。',
+      pointsRecordsOnly: '点数记录：{value} 条',
+      pointsRecordsMissing: '点数记录：上游未返回',
+      skillsConnectorsOnly: '技能/连接器：{value} 个',
+      skillsConnectorsMissing: '技能/连接器：上游未返回',
+      readingUnavailable: '暂无可用数据',
+      quotaWindowTitle: '额度窗口（{count}）',
+      quotaWindowUnnamed: '额度窗口',
+      quotaWindowRemaining: '剩余 {value}',
+      quotaWindowTotal: '总额 {value}',
+      quotaWindowUsed: '已用 {value}',
+      quotaWindowPercent: '上游比例 {value}%',
+      quotaWindowExpires: '到期 {time}',
+      quotaWindowNoValues: '上游未返回明细数值',
+      readingUpdatedAt: '读取于 {time}',
       readingFailed: '读取失败：{error}',
       quotaTitle: '只读额度与点数',
       quotaLine: '套餐剩余：{remaining} | 额度窗口：{windows} 个 | 点数/技能：{points}',
@@ -205,7 +223,25 @@ window.__ModuleLoader__.load({
       remove: 'Remove',
       accountQuotaLine: 'Quota: plan remaining {remaining} · {windows} windows',
       accountPointsLine: 'Points/skills: {points}',
-      readingUpdatedAt: 'Updated {time}',
+      remainingQuota: 'Remaining quota: {remaining}',
+      quotaUpstreamMissing: 'not returned by upstream',
+      quotaNotFetched: 'Quota: not refreshed; click "Refresh quota".',
+      pointsNotFetched: 'Points and skills: not refreshed; click "Refresh points".',
+      pointsUpstreamMissing: 'Points and skills: upstream did not return the lists.',
+      pointsRecordsOnly: 'Point records: {value}',
+      pointsRecordsMissing: 'Point records: not returned by upstream',
+      skillsConnectorsOnly: 'Skills/connectors: {value}',
+      skillsConnectorsMissing: 'Skills/connectors: not returned by upstream',
+      readingUnavailable: 'No data available',
+      quotaWindowTitle: 'Quota windows ({count})',
+      quotaWindowUnnamed: 'Quota window',
+      quotaWindowRemaining: 'remaining {value}',
+      quotaWindowTotal: 'total {value}',
+      quotaWindowUsed: 'used {value}',
+      quotaWindowPercent: 'upstream percentage {value}%',
+      quotaWindowExpires: 'expires {time}',
+      quotaWindowNoValues: 'upstream returned no detail values',
+      readingUpdatedAt: 'Read at {time}',
       readingFailed: 'Read failed: {error}',
       quotaTitle: 'Read-only quota and points',
       quotaLine: 'Plan remaining: {remaining} | Quota windows: {windows} | Points/skills: {points}',
@@ -437,18 +473,65 @@ window.__ModuleLoader__.load({
 
       if (!status) return h('div', { style: styles.panel }, t('loading'))
       const pool = Array.isArray(status.pool) ? status.pool : []
-      const notRefreshed = t('notRefreshed')
+      const isNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value))
       const formatReadingTime = (at) => {
         if (!at || !Number.isFinite(Number(at))) return ''
         try { return new Date(Number(at)).toLocaleString() } catch { return String(at) }
       }
-      const readingLines = (snap, valueText) => {
-        const at = snap && snap.at ? formatReadingTime(snap.at) : ''
-        const error = snap && snap.error ? String(snap.error).slice(0, 160) : ''
-        return [
-          h('div', { key: 'value', style: styles.muted }, valueText + (at ? ' · ' + t('readingUpdatedAt', { time: at }) : '')),
-          error ? h('div', { key: 'error', role: 'status', style: styles.warning }, '⚠ ' + t('readingFailed', { error })) : null,
-        ]
+      const formatAmount = (value) => isNumber(value) ? Number(value).toLocaleString('en-US', { maximumFractionDigits: 20 }) : ''
+      const readSuffix = (snap) => {
+        const time = snap && snap.at ? formatReadingTime(snap.at) : ''
+        return time ? ' · ' + t('readingUpdatedAt', { time }) : ''
+      }
+      const errorLine = (snap) => snap && snap.error
+        ? h('div', { key: 'error', role: 'status', style: styles.warning }, '⚠ ' + t('readingFailed', { error: String(snap.error).slice(0, 160) }))
+        : null
+      const quotaWindowLine = (window) => {
+        const parts = []
+        if (isNumber(window.remaining)) parts.push(t('quotaWindowRemaining', { value: formatAmount(window.remaining) }))
+        if (isNumber(window.total)) parts.push(t('quotaWindowTotal', { value: formatAmount(window.total) }))
+        if (isNumber(window.used)) parts.push(t('quotaWindowUsed', { value: formatAmount(window.used) }))
+        if (isNumber(window.percent)) parts.push(t('quotaWindowPercent', { value: formatAmount(window.percent) }))
+        const expiry = isNumber(window.endTime) && Number(window.endTime) > 0 ? formatReadingTime(Number(window.endTime)) : ''
+        if (expiry) parts.push(t('quotaWindowExpires', { time: expiry }))
+        return String(window.name || t('quotaWindowUnnamed')) + ': ' + (parts.length ? parts.join(' · ') : t('quotaWindowNoValues'))
+      }
+      const quotaReadingLines = (snap) => {
+        const quota = snap && snap.value
+        const error = errorLine(snap)
+        if (!quota || typeof quota !== 'object') {
+          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('quotaNotFetched')), error]
+        }
+        const windows = Array.isArray(quota.windows) ? quota.windows : []
+        let remaining = isNumber(quota.remainingAmount) ? Number(quota.remainingAmount) : null
+        if (remaining === null && windows.length === 1 && isNumber(windows[0].remaining)) remaining = Number(windows[0].remaining)
+        const main = t('remainingQuota', { remaining: remaining === null ? t('quotaUpstreamMissing') : formatAmount(remaining) }) + readSuffix(snap)
+        const out = [h('div', { key: 'value', style: styles.muted }, main)]
+        if (windows.length) {
+          out.push(h('div', { key: 'windows-title', style: styles.muted }, t('quotaWindowTitle', { count: windows.length })))
+          windows.forEach((window, index) => out.push(h('div', { key: 'window-' + index, style: { ...styles.muted, paddingLeft: 10 } }, quotaWindowLine(window))))
+        }
+        if (error) out.push(error)
+        return out
+      }
+      const pointsReadingLines = (snap) => {
+        const points = snap && snap.value
+        const error = errorLine(snap)
+        if (!points || typeof points !== 'object') {
+          return [h('div', { key: 'value', style: styles.muted }, error ? t('readingUnavailable') : t('pointsNotFetched')), error]
+        }
+        let pointCount = null
+        let connectorCount = null
+        if (points.available !== false) {
+          const hasCount = (name) => Object.prototype.hasOwnProperty.call(points, name)
+          pointCount = hasCount('pointsCount') ? (isNumber(points.pointsCount) ? Number(points.pointsCount) : null) : (Array.isArray(points.points) ? points.points.length : null)
+          connectorCount = hasCount('connectorsCount') ? (isNumber(points.connectorsCount) ? Number(points.connectorsCount) : null) : (Array.isArray(points.connectors) ? points.connectors.length : null)
+        }
+        const main = [
+          pointCount === null ? t('pointsRecordsMissing') : t('pointsRecordsOnly', { value: formatAmount(pointCount) }),
+          connectorCount === null ? t('skillsConnectorsMissing') : t('skillsConnectorsOnly', { value: formatAmount(connectorCount) }),
+        ].join(' · ') + readSuffix(snap)
+        return [h('div', { key: 'value', style: styles.muted }, main), error]
       }
       const jobLine = authJob && authJob.status !== 'idle'
         ? h('div', { style: styles.muted }, authJob.status === 'waiting' ? t('jobWaiting') : authJob.status === 'capturing' ? t('jobCapturing') : authJob.status === 'done' ? t('jobDone') : (authJob.error || t('loginFailed')))
@@ -474,8 +557,6 @@ window.__ModuleLoader__.load({
                 const rowReadings = a.readings || {}
                 const quotaSnap = rowReadings.quota || null
                 const pointsSnap = rowReadings.points || null
-                const quota = quotaSnap && quotaSnap.value
-                const points = pointsSnap && pointsSnap.value
                 const shortId = String(a.id || '').slice(0, 8)
                 const quotaBusyKey = 'quota:' + a.id
                 const pointsBusyKey = 'points:' + a.id
@@ -487,11 +568,8 @@ window.__ModuleLoader__.load({
                     h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => removeAccount(a.id) }, t('remove'))
                   ),
                   h('div', { style: styles.accountReadings, role: 'group', 'aria-label': shortId + ' · ' + t('quotaTitle') },
-                    readingLines(quotaSnap, t('accountQuotaLine', {
-                      remaining: quota && quota.remainingAmount !== null && quota.remainingAmount !== undefined ? quota.remainingAmount : notRefreshed,
-                      windows: (quota && quota.windows && quota.windows.length) || 0,
-                    })),
-                    readingLines(pointsSnap, t('accountPointsLine', { points: points ? (points.count ?? 0) : notRefreshed }))
+                    quotaReadingLines(quotaSnap),
+                    pointsReadingLines(pointsSnap)
                   ),
                   h('div', { style: styles.row },
                     h('button', { type: 'button', style: styles.btn, disabled: busy !== '', onClick: () => run(quotaBusyKey, () => request('/readings/quota', t, 'POST', { force: true, accountId: a.id })) }, busy === quotaBusyKey ? t('refreshing') : t('refreshQuota')),
