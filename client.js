@@ -80,6 +80,9 @@ window.__ModuleLoader__.load({
       modelWindow: '上下文 {window}',
       showInPicker: '显示到对话框',
       supportsImages: '支持图片',
+      deepThink: '深度思考',
+      deepThinkHint: '深度思考按模型独立保存，只影响使用该模型的请求；实际效果取决于上游是否支持。',
+      hiddenModelOptionsHint: '已从对话框隐藏；重新显示后可编辑其他选项。',
       declarationOnly: '仅声明',
       allowedEfforts: '可用推理强度',
       defaultEffort: '默认强度',
@@ -92,8 +95,6 @@ window.__ModuleLoader__.load({
       refreshMenu: '刷新模型目录',
       upstreamLevelsHint: '可选档位只来自上游模型目录公布的推理强度；没有公布时提供全部五档。',
       unsupportedEffortHint: '关闭某个档位后，如果已有会话仍选中它，请回到对话重新选择强度后再发送。',
-      capabilityDeepThink: '深度思考',
-      capabilityDeepThinkHint: '启用上游深度思考选项，与所选推理强度档位配合使用。',
       capabilityRelay: '风控时自动切换 CDP 中继',
       capabilityRelayHint: '直连触发豆包风控时改用受控浏览器页面提交；关闭后不会自动走中继。',
       capabilityEstimate: '估算用量',
@@ -107,7 +108,7 @@ window.__ModuleLoader__.load({
       capRelay: '风控时 CDP 中继兜底',
       capContinuation: '豆包线程真增量续接',
       capTools: '文本信封桥接工具调用',
-      capModelPrefs: '按模型显示、图片声明与推理档位',
+      capModelPrefs: '按模型显示、图片声明、深度思考与推理档位',
       capDiagnostics: '运行诊断快照',
       capSdk: '接入信息参考',
       diagProviderLine: 'Provider {provider} · 版本 {version} · {registered}',
@@ -140,7 +141,7 @@ window.__ModuleLoader__.load({
       unconfigured: '未配置账号',
       riskNormal: '风控正常',
       circuitOpen: '熔断中 {minutes} 分钟',
-      configSummary: '并发={maxConcurrent} · 间隔={minIntervalMs}ms · 空闲超时={idleTimeoutSeconds}s · 总超时={requestTimeoutSeconds}s · 档位={defaultEffort} · 深度思考={deepThink}',
+      configSummary: '并发={maxConcurrent} · 间隔={minIntervalMs}ms · 空闲超时={idleTimeoutSeconds}s · 总超时={requestTimeoutSeconds}s · 兜底档位={defaultEffort} · 深度思考默认={deepThink}',
       sdkTitle: '接入信息与命令参考',
       sdkIntro: '以下信息用于排查或在脚本中对接本插件；本页只读展示，不包含账号凭据。',
       sdkVersion: '插件版本',
@@ -216,6 +217,9 @@ window.__ModuleLoader__.load({
       modelWindow: 'Context {window}',
       showInPicker: 'Show in chat',
       supportsImages: 'Allow image attachments',
+      deepThink: 'Deep thinking',
+      deepThinkHint: 'Deep thinking is saved per model and only affects requests to that model. Whether it has an effect depends on upstream support.',
+      hiddenModelOptionsHint: 'Hidden from chat; show this model again to edit its other options.',
       declarationOnly: 'declaration only',
       allowedEfforts: 'Allowed reasoning efforts',
       defaultEffort: 'Default effort',
@@ -228,8 +232,6 @@ window.__ModuleLoader__.load({
       refreshMenu: 'Refresh model catalog',
       upstreamLevelsHint: 'Options come only from reasoning levels published by the upstream model catalog; all five levels are shown when none are published.',
       unsupportedEffortHint: 'If an existing conversation still has a disabled effort selected, reselect its reasoning effort before sending again.',
-      capabilityDeepThink: 'Deep thinking',
-      capabilityDeepThinkHint: 'Enables the upstream deep-thinking option alongside the selected reasoning effort.',
       capabilityRelay: 'Automatic CDP relay fallback on risk control',
       capabilityRelayHint: 'Submits through a controlled browser page when direct access triggers Doubao risk control; when off, no automatic relay is used.',
       capabilityEstimate: 'Estimate token usage',
@@ -243,7 +245,7 @@ window.__ModuleLoader__.load({
       capRelay: 'CDP relay fallback on risk control',
       capContinuation: 'True incremental continuation of Doubao threads',
       capTools: 'Tool calls bridged through a text envelope',
-      capModelPrefs: 'Per-model visibility, image declaration and reasoning levels',
+      capModelPrefs: 'Per-model visibility, image declaration, deep thinking and reasoning levels',
       capDiagnostics: 'Runtime diagnostics snapshot',
       capSdk: 'Integration reference',
       diagProviderLine: 'Provider {provider} · version {version} · {registered}',
@@ -276,7 +278,7 @@ window.__ModuleLoader__.load({
       unconfigured: 'No account',
       riskNormal: 'Risk control normal',
       circuitOpen: 'Circuit open for {minutes} min',
-      configSummary: 'Concurrency={maxConcurrent} · Interval={minIntervalMs}ms · Idle timeout={idleTimeoutSeconds}s · Request timeout={requestTimeoutSeconds}s · Effort={defaultEffort} · Deep think={deepThink}',
+      configSummary: 'Concurrency={maxConcurrent} · Interval={minIntervalMs}ms · Idle timeout={idleTimeoutSeconds}s · Request timeout={requestTimeoutSeconds}s · Fallback effort={defaultEffort} · Default deep thinking={deepThink}',
       sdkTitle: 'Integration information and command reference',
       sdkIntro: 'Use this read-only reference for troubleshooting or scripting against the plugin. It contains no account credentials.',
       sdkVersion: 'Plugin version',
@@ -307,6 +309,8 @@ window.__ModuleLoader__.load({
       panel: { display: 'flex', flexDirection: 'column', gap: 12 },
       checkRow: { display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' },
       fieldRow: { display: 'flex', flexWrap: 'wrap', gap: 12, alignItems: 'center' },
+      modelOptions: { display: 'flex', flexDirection: 'column', gap: 8 },
+      optionsDisabled: { opacity: 0.55 },
       select: { padding: '3px 6px', border: '1px solid #d0d7de', borderRadius: 6, background: '#fff', fontSize: 13 },
       modelRow: { border: '1px solid #d0d7de', borderRadius: 8, padding: 10, display: 'flex', flexDirection: 'column', gap: 8 },
       warning: { color: '#9a6700', fontSize: 12 },
@@ -472,7 +476,7 @@ window.__ModuleLoader__.load({
       if (!next.defaultEffort || !next.efforts.includes(next.defaultEffort)) {
         next.defaultEffort = (model.defaultEffort && next.efforts.includes(model.defaultEffort)) ? model.defaultEffort : next.efforts[0]
       }
-      return { visible: next.visible, supportsImages: next.supportsImages, efforts: next.efforts, defaultEffort: next.defaultEffort }
+      return { visible: next.visible, supportsImages: next.supportsImages, deepThink: next.deepThink === true, efforts: next.efforts, defaultEffort: next.defaultEffort }
     }
 
     function ModelsTab({ t, refreshModelCatalog }) {
@@ -537,7 +541,7 @@ window.__ModuleLoader__.load({
       const profileOf = (model) => {
         const stored = data && data.effective && data.effective[model.key]
         if (stored) return stored
-        return { key: model.key, visible: true, supportsImages: false, efforts: model.levels || [], defaultEffort: model.defaultEffort || (data && data.globalDefaultEffort) || (model.levels && model.levels[0]) }
+        return { key: model.key, visible: true, supportsImages: false, deepThink: Boolean(data && data.inheritedDeepThink), efforts: model.levels || [], defaultEffort: model.defaultEffort || (data && data.globalDefaultEffort) || (model.levels && model.levels[0]) }
       }
 
       const savePreference = (model, current, patch) => {
@@ -596,7 +600,8 @@ window.__ModuleLoader__.load({
         ),
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('upstreamLevelsHint')),
-          h('div', { style: styles.muted }, t('unsupportedEffortHint'))
+          h('div', { style: styles.muted }, t('unsupportedEffortHint')),
+          h('div', { style: styles.muted }, t('deepThinkHint'))
         ),
         models.length === 1 && models[0].key === 'work-auto' ? h('div', { style: styles.muted }, t('modelsFallbackHint')) : null,
         h('div', { role: 'note', style: styles.warning }, '⚠ ' + t('imageDeclarationNotice')),
@@ -618,6 +623,7 @@ window.__ModuleLoader__.load({
           const rowPending = Boolean(pending[model.key])
           const rowBusy = busy !== '' || rowPending
           const lastVisible = current.visible && visibleCount <= 1
+          const optionsDisabled = rowBusy || !current.visible
           return h('div', { key: model.key, style: styles.modelRow, 'aria-busy': rowPending ? 'true' : undefined },
             h('div', { style: styles.row },
               h('strong', null, model.name),
@@ -629,27 +635,36 @@ window.__ModuleLoader__.load({
               h('label', { style: styles.checkRow, title: lastVisible ? t('lastVisibleHint') : '' },
                 h('input', { type: 'checkbox', checked: current.visible, disabled: rowBusy || lastVisible, onChange: (ev) => savePreference(model, current, { visible: ev.target.checked }) }),
                 h('span', null, t('showInPicker'))
-              ),
-              h('label', { style: styles.checkRow, title: t('imageDeclarationShort') },
-                h('input', { type: 'checkbox', checked: current.supportsImages, disabled: rowBusy, onChange: (ev) => savePreference(model, current, { supportsImages: ev.target.checked }) }),
-                h('span', null, t('supportsImages')),
-                h('span', { style: styles.badge }, t('declarationOnly'))
               )
             ),
-            h('div', { style: styles.fieldRow },
-              h('span', { style: styles.muted }, t('allowedEfforts')),
-              (model.levels || []).map((level) => {
-                const checked = current.efforts.includes(level)
-                const lastEffort = checked && current.efforts.length <= 1
-                return h('label', { key: level, style: styles.checkRow, title: lastEffort ? t('lastEffortHint') : '' },
-                  h('input', { type: 'checkbox', checked, disabled: rowBusy || lastEffort, onChange: (ev) => toggleEffort(model, current, level, ev.target.checked) }),
-                  h('span', null, effortLabel(t, level))
+            !current.visible ? h('div', { role: 'note', style: styles.muted }, t('hiddenModelOptionsHint')) : null,
+            h('div', { role: 'group', 'aria-label': model.name, 'aria-disabled': optionsDisabled ? 'true' : undefined, style: optionsDisabled ? { ...styles.modelOptions, ...styles.optionsDisabled } : styles.modelOptions },
+              h('div', { style: styles.fieldRow },
+                h('label', { style: styles.checkRow, title: t('imageDeclarationShort') },
+                  h('input', { type: 'checkbox', checked: current.supportsImages, disabled: optionsDisabled, onChange: (ev) => savePreference(model, current, { supportsImages: ev.target.checked }) }),
+                  h('span', null, t('supportsImages')),
+                  h('span', { style: styles.badge }, t('declarationOnly'))
+                ),
+                h('label', { style: styles.checkRow, title: t('deepThinkHint') },
+                  h('input', { type: 'checkbox', checked: current.deepThink === true, disabled: optionsDisabled, onChange: (ev) => savePreference(model, current, { deepThink: ev.target.checked }) }),
+                  h('span', null, t('deepThink'))
                 )
-              }),
-              h('label', { style: styles.checkRow },
-                h('span', { style: styles.muted }, t('defaultEffort')),
-                h('select', { style: styles.select, disabled: rowBusy, value: current.defaultEffort, onChange: (ev) => savePreference(model, current, { defaultEffort: ev.target.value }) },
-                  current.efforts.map((level) => h('option', { key: level, value: level }, effortLabel(t, level)))
+              ),
+              h('div', { style: styles.fieldRow },
+                h('span', { style: styles.muted }, t('allowedEfforts')),
+                (model.levels || []).map((level) => {
+                  const checked = current.efforts.includes(level)
+                  const lastEffort = checked && current.efforts.length <= 1
+                  return h('label', { key: level, style: styles.checkRow, title: lastEffort ? t('lastEffortHint') : '' },
+                    h('input', { type: 'checkbox', checked, disabled: optionsDisabled || lastEffort, onChange: (ev) => toggleEffort(model, current, level, ev.target.checked) }),
+                    h('span', null, effortLabel(t, level))
+                  )
+                }),
+                h('label', { style: styles.checkRow },
+                  h('span', { style: styles.muted }, t('defaultEffort')),
+                  h('select', { style: styles.select, disabled: optionsDisabled, value: current.defaultEffort, onChange: (ev) => savePreference(model, current, { defaultEffort: ev.target.value }) },
+                    current.efforts.map((level) => h('option', { key: level, value: level }, effortLabel(t, level)))
+                  )
                 )
               )
             )
@@ -683,7 +698,6 @@ window.__ModuleLoader__.load({
       if (!status) return h('div', { style: styles.panel }, t('loading'))
       const cfg = status.config || {}
       const definitions = [
-        { key: 'deepThink', title: 'capabilityDeepThink', hint: 'capabilityDeepThinkHint', checked: cfg.deepThink === true },
         { key: 'autoRelayFallback', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.autoRelayFallback !== false },
         { key: 'estimateUsage', title: 'capabilityEstimate', hint: 'capabilityEstimateHint', checked: cfg.estimateUsage !== false },
       ]

@@ -38,7 +38,7 @@ function sseResponse() {
   return new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } })
 }
 
-async function makeAdapter(requests, captureBody) {
+async function makeAdapter(requests, captureBody, overrides = {}) {
   const dir = mkdtempSync(join(tmpdir(), 'dbw-model-adapter-'))
   const store = createStateStore(join(dir, 'state.json'))
   await store.update((draft) => {
@@ -47,17 +47,18 @@ async function makeAdapter(requests, captureBody) {
       { key: 'beta', name: 'Beta', window: 0, rateText: '' },
       { key: 'gamma', name: 'Gamma', window: 64000, levels: ['xhigh', 'max'], defaultEffort: 'max' },
     ]
-    draft.settings = { modelPreferences: {
-      alpha: { visible: false, supportsImages: true, efforts: ['low', 'high'], defaultEffort: 'high' },
-      gamma: { visible: true, supportsImages: true, efforts: ['xhigh'], defaultEffort: 'xhigh' },
-    } }
+        draft.settings = { modelPreferences: {
+          alpha: { visible: false, supportsImages: true, efforts: ['low', 'high'], defaultEffort: 'high' },
+          gamma: { visible: true, supportsImages: true, efforts: ['xhigh'], defaultEffort: 'xhigh' },
+          ...(overrides.preferences || {}),
+        } }
     return draft
   })
   const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
   const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
   const adapter = new DoubaoWorkAdapter({
     store, circuit, channel,
-    config: { deepThink: false, defaultEffort: 'medium', estimateUsage: false },
+    config: { deepThink: false, defaultEffort: 'medium', estimateUsage: false, ...(overrides.config || {}) },
     fetchImpl: async (_url, init) => {
       requests.push(JSON.parse(init.body))
       if (captureBody) captureBody(JSON.parse(init.body))
@@ -120,6 +121,8 @@ test('stream sends the per-model effective effort and safely falls back for a di
     await consume({ model: 'beta' })
     assert.equal(requests.at(-1).option.model_config.model_item_key, 'beta')
     assert.equal(requests.at(-1).option.model_config.reasoning_effort, 4)
+    assert.equal(requests.at(-1).option.need_deep_think, 0)
+    assert.equal(requests.at(-1).ext.use_deep_think, '0')
 
     // beta explicitly selects max -> 7.
     await consume({ model: 'beta', reasoningEffort: 'max' })
@@ -134,6 +137,45 @@ test('stream sends the per-model effective effort and safely falls back for a di
     await consume({ model: 'alpha', reasoningEffort: 'medium' })
     assert.equal(requests.at(-1).option.model_config.model_item_key, 'alpha')
     assert.equal(requests.at(-1).option.model_config.reasoning_effort, 5)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('stream sends deepThink for the selected model while global config is only its inherited default', async () => {
+  const requests = []
+  const { dir, adapter } = await makeAdapter(requests, null, {
+    config: { deepThink: true },
+    preferences: {
+      alpha: { visible: false, supportsImages: true, deepThink: true, efforts: ['low', 'high'], defaultEffort: 'high' },
+      gamma: { visible: true, supportsImages: true, deepThink: false, efforts: ['xhigh'], defaultEffort: 'xhigh' },
+    },
+  })
+  try {
+    const consume = async (model) => {
+      const chunks = []
+      for await (const chunk of adapter.stream({ account: makeAccount(), model, sessionId: 's-deep-' + model, messages: [{ role: 'user', content: 'hi' }] })) chunks.push(chunk)
+      assert.equal(chunks.at(-1).reason.kind, 'stop')
+      return requests.at(-1)
+    }
+
+    // beta has no explicit value: it inherits config deepThink=true.
+    let sent = await consume('beta')
+    assert.equal(sent.option.model_config.model_item_key, 'beta')
+    assert.equal(sent.option.need_deep_think, 10001)
+    assert.equal(sent.ext.use_deep_think, '10001')
+
+    // gamma explicitly turned it off even though the inherited default is on.
+    sent = await consume('gamma')
+    assert.equal(sent.option.model_config.model_item_key, 'gamma')
+    assert.equal(sent.option.need_deep_think, 0)
+    assert.equal(sent.ext.use_deep_think, '0')
+
+    // alpha explicitly turned it on (also available to existing sessions while hidden).
+    sent = await consume('alpha')
+    assert.equal(sent.option.model_config.model_item_key, 'alpha')
+    assert.equal(sent.option.need_deep_think, 10001)
+    assert.equal(sent.ext.use_deep_think, '10001')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }
