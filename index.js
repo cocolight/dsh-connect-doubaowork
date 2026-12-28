@@ -33,6 +33,28 @@ const PACKAGE_VERSION = (() => {
   try { return String(JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')).version || '') } catch { return '' }
 })()
 
+const ACCOUNT_ID_PATTERN = /^[0-9a-f]{16}$/
+const NICKNAME_MAX_CHARS = 32
+const NICKNAME_CONTROL_CHARS = /[\u0000-\u001f\u007f]/u
+
+/** Local display names live in non-sensitive state, never in the credential record. */
+function accountNicknameView(state, account, id) {
+  const aliases = state?.settings?.accountNicknames
+  const custom = aliases && typeof aliases === 'object' && !Array.isArray(aliases) && typeof aliases[id] === 'string'
+    ? aliases[id].trim()
+    : ''
+  const upstream = typeof account?.nickname === 'string' ? account.nickname.trim() : ''
+  return { nickname: custom || upstream, customNickname: Boolean(custom) }
+}
+
+function normalizeNicknameInput(value) {
+  if (typeof value !== 'string') return { ok: false, error: '昵称必须是字符串。' }
+  if (NICKNAME_CONTROL_CHARS.test(value)) return { ok: false, error: '昵称不能包含控制字符。' }
+  const nickname = value.trim()
+  if (Array.from(nickname).length > NICKNAME_MAX_CHARS) return { ok: false, error: `昵称不能超过 ${NICKNAME_MAX_CHARS} 个字符。` }
+  return { ok: true, nickname }
+}
+
 export { Config }
 export function apply(ctx, rawConfig = {}) {
   const config = parseConfig(rawConfig)
@@ -184,6 +206,11 @@ export function apply(ctx, rawConfig = {}) {
         draft.accounts = (draft.accounts ?? []).filter((a) => accountIdOf(a) !== id)
         if (draft.pool?.members) draft.pool.members = draft.pool.members.filter((m) => m !== id)
         if (draft.account && accountIdOf(draft.account) === id) draft.account = draft.accounts[0] ?? null
+        if (draft.settings?.accountNicknames && Object.prototype.hasOwnProperty.call(draft.settings.accountNicknames, id)) {
+          const aliases = { ...draft.settings.accountNicknames }
+          delete aliases[id]
+          draft.settings = { ...draft.settings, accountNicknames: aliases }
+        }
         return draft
       })
       invalidateReadings(id)
@@ -192,6 +219,32 @@ export function apply(ctx, rawConfig = {}) {
       return json(res, 200, { ok: true, removed: id })
     }
     return json(res, 405, { ok: false, error: 'method not allowed' })
+  })
+
+  register('/accounts/rename', async (req, res) => {
+    if ((req.method || 'GET') !== 'POST') return json(res, 405, { ok: false, error: 'method not allowed' })
+    const body = await readBody(req)
+    const id = typeof body?.id === 'string' ? body.id : ''
+    if (!ACCOUNT_ID_PATTERN.test(id)) return json(res, 400, { ok: false, error: '账号 ID 无效。' })
+    const normalized = normalizeNicknameInput(body?.nickname)
+    if (!normalized.ok) return json(res, 400, { ok: false, error: normalized.error })
+    const before = await store.read()
+    if (!accountsOf(before).some((account) => accountIdOf(account) === id)) return json(res, 404, { ok: false, error: '账号不存在或已被移除。' })
+    let found = false
+    await store.update((draft) => {
+      found = accountsOf(draft).some((account) => accountIdOf(account) === id)
+      if (!found) return draft
+      const settings = draft.settings && typeof draft.settings === 'object' && !Array.isArray(draft.settings) ? draft.settings : {}
+      const current = settings.accountNicknames && typeof settings.accountNicknames === 'object' && !Array.isArray(settings.accountNicknames)
+        ? { ...settings.accountNicknames }
+        : {}
+      if (normalized.nickname) current[id] = normalized.nickname
+      else delete current[id]
+      draft.settings = { ...settings, accountNicknames: current }
+      return draft
+    })
+    if (!found) return json(res, 404, { ok: false, error: '账号不存在或已被移除。' })
+    return json(res, 200, { ok: true, accountId: id, nickname: normalized.nickname })
   })
 
   register('/account/active', async (req, res) => {
@@ -527,6 +580,7 @@ export function apply(ctx, rawConfig = {}) {
       else if (!inPool) code = 'out-of-pool'
       return {
         ...entry,
+        ...accountNicknameView(state, account, entry.id),
         active,
         inPool,
         cooldown,
