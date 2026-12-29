@@ -13,6 +13,8 @@ test('Config schema fills defaults for empty input', () => {
   assert.equal(cfg.riskCooldownMinutes, DEFAULTS.riskCooldownMinutes)
   assert.equal(cfg.preferRelay, DEFAULTS.preferRelay)
   assert.equal(cfg.preferRelay, false)
+  assert.equal(cfg.autoSwitchOnRisk, DEFAULTS.autoSwitchOnRisk)
+  assert.equal(cfg.autoSwitchOnRisk, false, 'automatic switching after a risk signal is opt-in')
   assert.equal('autoRelayFallback' in cfg, false)
   assert.equal(cfg.deepThink, DEFAULTS.deepThink)
   assert.equal(cfg.defaultEffort, DEFAULTS.defaultEffort)
@@ -24,13 +26,15 @@ test('Config schema fills defaults for empty input', () => {
 })
 
 test('Config schema accepts valid overrides', () => {
-  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, estimateUsage: false })
+  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, estimateUsage: false, preferRelay: true, autoSwitchOnRisk: true })
   assert.equal(cfg.maxConcurrent, 2)
   assert.equal(cfg.minIntervalMs, 1000)
   assert.equal(cfg.deepThink, true)
   assert.equal(cfg.defaultEffort, 'high')
   assert.equal(cfg.cdpPort, 9444)
   assert.equal(cfg.estimateUsage, false)
+  assert.equal(cfg.preferRelay, true)
+  assert.equal(cfg.autoSwitchOnRisk, true)
 })
 
 test('Config schema rejects invalid values loudly', () => {
@@ -41,6 +45,7 @@ test('Config schema rejects invalid values loudly', () => {
   assert.throws(() => readConfig({ minIntervalMs: '1500' }), /必须是整数/)
   if (!usingSchemastery) {
     assert.throws(() => normalizeConfig({ preferRelay: 'yes' }))
+    assert.throws(() => normalizeConfig({ autoSwitchOnRisk: 'yes' }))
   }
 })
 
@@ -55,8 +60,21 @@ test('retired capsule and on-risk fallback options from older profiles are ignor
   assert.equal(readConfig({ preferRelay: true }).preferRelay, true)
 })
 
+test('relay-first is a child option that implies the automatic risk-switch parent', () => {
+  const relayOnly = readConfig({ preferRelay: true })
+  assert.equal(relayOnly.preferRelay, true)
+  assert.equal(relayOnly.autoSwitchOnRisk, true, 'v0.5.0 relay-first profiles enable the parent instead of becoming ignored children')
+  const conflicting = readConfig({ preferRelay: true, autoSwitchOnRisk: false })
+  assert.equal(conflicting.autoSwitchOnRisk, true, 'checked child is never persisted under a disabled parent')
+  const parentOnly = readConfig({ autoSwitchOnRisk: true })
+  assert.equal(parentOnly.autoSwitchOnRisk, true)
+  assert.equal(parentOnly.preferRelay, false, 'enabling the parent alone keeps direct as the initial entry')
+  assert.deepEqual({ preferRelay: normalizeConfig({ preferRelay: true }).preferRelay, autoSwitchOnRisk: normalizeConfig({ preferRelay: true }).autoSwitchOnRisk }, { preferRelay: true, autoSwitchOnRisk: true })
+})
+
 test('Config is Standard Schema compatible', () => {
-  Config({ preferRelay: true })
+  Config({ preferRelay: true, autoSwitchOnRisk: true })
   assert.throws(() => Config({ preferRelay: 'yes' }))
+  assert.throws(() => Config({ autoSwitchOnRisk: 'yes' }))
   assert.ok(Config && Config['~standard'] && typeof Config['~standard'].validate === 'function')
 })
