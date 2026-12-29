@@ -333,3 +333,77 @@ test('truncated stream never emits a fully written but unconfirmed tool call', a
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+function storeWithFailingMemoryWrite(store) {
+  return {
+    ...store,
+    update: async () => { throw Object.assign(new Error('EPERM: simulated state rename failure'), { code: 'EPERM', syscall: 'rename' }) },
+  }
+}
+
+test('session persistence EPERM after a completed tool turn still delivers the tool call and finish', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-persist-tool-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const flaky = storeWithFailingMemoryWrite(store)
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const reply = F + 'doubao-tool\n' + JSON.stringify({ name: 'read_file', arguments: { path: 'README.md' } }) + '\n' + F
+    const adapter = new DoubaoWorkAdapter({
+      store: flaky, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-persist-tool' } }],
+        ['CHUNK_DELTA', { text: reply }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const tools = [{ name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-persist-tool', tools, messages: [{ role: 'user', content: 'read README.md' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block.type === 'tool-call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].block.name, 'read_file')
+    assert.deepEqual(JSON.parse(calls[0].block.arguments), { path: 'README.md' })
+    assert.equal(chunks.at(-1).type, 'finish')
+    assert.equal(chunks.at(-1).reason.kind, 'tool-calls')
+    assert.equal(chunks.some((c) => c.type === 'finish' && c.reason.kind === 'error'), false)
+    assert.equal(adapter.lastTurn.reason, 'tool-calls')
+    assert.equal(adapter.lastTurn.sessionPersistence, 'failed')
+    assert.equal(adapter.lastTurn.toolBridge.calls, 1)
+    assert.equal(adapter.lastTurn.toolBridge.rejected, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('session persistence EPERM after a completed text turn still finishes normally with a diagnostic marker', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-persist-text-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const flaky = storeWithFailingMemoryWrite(store)
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const adapter = new DoubaoWorkAdapter({
+      store: flaky, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-persist-text' } }],
+        ['CHUNK_DELTA', { text: '你好，世界' }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-persist-text', messages: [{ role: 'user', content: 'hi' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), '你好，世界')
+    assert.equal(chunks.some((c) => c.type === 'usage'), true)
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    assert.equal(adapter.lastTurn.reason, 'stop')
+    assert.equal(adapter.lastTurn.sessionPersistence, 'failed')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
