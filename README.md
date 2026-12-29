@@ -9,26 +9,12 @@
 方式一：命令行安装（推荐）
 
 ```bash
-dsh plugin --profile desktop add github:cocolight/dsh-connect-doubaowork
+dsh plugin --profile desktop add dsh-connect-doubaowork
 # 或锁定版本：
-dsh plugin --profile desktop add github:cocolight/dsh-connect-doubaowork#<commit-sha>
+dsh plugin --profile desktop add dsh-connect-doubaowork@0.6.0
 ```
 
-方式二：手动安装
-
-1. 将本仓库安装或链接到 `$DSH_HOME/profiles/desktop/node_modules/dsh-connect-doubaowork`（例如在 `~/.dsh/profiles/desktop` 执行 `pnpm add link:/path/to/dsh-connect-doubaowork`）。
-2. 在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 中加入 `dsh-connect-doubaowork`。
-3. 重启 DSH。
-
-### 发布到 npm（GitHub Actions 可信发布）
-
-包名为 `dsh-connect-doubaowork`，registry 为 `https://registry.npmjs.org/`。后续版本通过 GitHub OIDC 可信发布（Trusted Publishing）自动带 provenance 发布，无需长期 npm token。
-
-1. **一次性发布首版**（npm 上尚无该包时，在干净 checkout 的本机终端执行）：`npm login --auth-type=web`（用 GitHub 关联的 npm 账号授权本机 CLI）、`npm whoami`、`npm publish --access public`（也可直接发布已校验的 GitHub Release tgz：`npm publish ./dsh-connect-doubaowork-<version>.tgz --access public`），再用 `npm view dsh-connect-doubaowork version` 验证。
-2. **配置可信发布**：在 npmjs.com 打开该包 → Settings → Trusted Publisher → GitHub Actions，填写 owner `cocolight`、repo `dsh-connect-doubaowork`、workflow `publish.yml`，Environment 留空。
-3. **后续自动发布**：推送 `v*` tag 后，`.github/workflows/publish.yml` 会校验 tag 与 `package.json` 版本一致、运行 `npm run check`、核对打包内容，再执行 `npm publish --access public --provenance`。也可在 Actions 手动触发 `workflow_dispatch`（默认 dry-run）先做发布预检。npm 版本不可重复发布，升级版本需先更新 `package.json` 并打新 tag。
-
-## 使用
+## 如何使用
 
 1. 登录账号（二选一）：
    - 打开 DSH「设置 → 豆包工作」卡片，点击按钮唤醒浏览器扫码登录，或一键导入本机已有登录态。专用扫码登录窗口只支持基于 CDP 的 Edge/Chrome；手机上的 Firefox 可以扫码，但不能作为专用登录窗口。**每次点击扫码登录都会先退出专用窗口已有的豆包登录态并清理豆包页面存储，要求重新扫码，不会复用旧账号**。扫码后请保持窗口打开：插件会等待登录 Cookie 完成轮换，并用只读额度接口校验，界面提示成功后才保存且可以关闭窗口；校验期间关闭窗口会提示本次登录未保存，需要重新扫码；
@@ -55,41 +41,15 @@ node scripts/capture-identity.mjs --import-existing
 
 > 模型页的「支持图片」仅向宿主声明模型能力，用来放开附件入口；当前适配器仍只发送文本，图片不会被上传、转发或被模型理解。关闭某个已启用的推理强度后，若已有会话仍选中该档位，请在输入框重新选择强度后再发送。
 
-### 路径二兜底：工作任务 `tool_local`（实验性，默认关闭）
+## 兼容 Flash 精简预设 插件
 
-「设置 → 豆包工作 → 能力」中的 **工作任务 tool_local 兜底（实验性）** 默认关闭。默认只用路径一文本围栏桥接；手动开启后，仅当某轮工具请求在路径一干净结束后**未产出合法工具调用**时，才额外尝试一次豆包「工作任务」任务模式请求，并轮询 `tool_local` 本地指令，把受支持的文件操作映射为本轮已声明的 DSH 工具调用（`finish_reason` 为 `tool-calls`），由 DSH 宿主在当前工作区与会话权限下执行。路径一已产出工具调用、或上游本身报错（含风控）时不会触发路径二。
+豆包 `/chat/completion` 不读取 OpenAI 风格的原生 `tools` 字段，插件通过提示词围栏桥接：把本次 DSH 请求声明的工具、参数 Schema 和执行规则写进提示词，要求模型用 ```doubao-tool 围栏输出 `{"name":"…","arguments":{…}}` JSON，再转成 DSH 的 `tool-call` 块。真正的文件读写、命令执行和权限校验仍由 DSH 宿主完成，插件不直接操作业务文件。
 
-安全边界：插件只使用账号自身同源身份与按账号派生 ID，不硬编码共享桌面设备 ID；映射只接受本次请求声明过的工具及相对且无 `..` 的工作区路径，无法映射的操作明确回报失败，绝不伪报成功。任务运行时自身的 `.sessions/` 记账（创建会话目录、轨迹日志、公告板）在严格限定于该前缀内时由插件本地完成，业务文件绝不直接写入。兜底轮询失败或收到上游 `710010702` 等错误时，只交付路径一已确认的文字回答，不影响风控熔断与账号池；诊断中的 `lastTurn.taskFallback` 仅记录非敏感状态（`used` / `status` / `reason` / `commands` / `mapped`）。
-
-已知限制：该通道依赖豆包未公开的任务运行时协议与桌面安装身份校验；使用网页扫码登录身份时，真实上游 `msg/ack` 可能返回 `710010702`（本版实测如此），因此此开关仅作实验性兜底，不能保证驱动工具调用，且可能消耗工作任务额度或触发风控。
-
-### 状态文件持久化（Windows 兼容）
-
-插件把脱敏的非敏感状态写入 `$DSH_HOME/doubaowork-state.json`（默认 `~/.dsh`）。正常路径使用同目录临时文件加原子 rename；Windows 上若遇到另一个进程以禁止删除的读写共享方式持有目标文件，导致 rename 短暂返回 `EPERM`/`EACCES`/`EBUSY`，会先做有限退避重试。重试耗尽后进入受控回退：若现有目标为合法 JSON，先把完整状态复制到 `doubaowork-state.json.recovery`（权限 `0600`，仍只含非敏感状态），再从同一份已序列化内容原地覆盖目标，成功后才删除 recovery。主文件缺失、为空或无法解析时会尝试从合法的非敏感 recovery 恢复，主文件合法时始终优先主文件。临时文件无论成功或失败都会清理。
-
-即便极端情况下回退写入也失败，模型已完整结束的文本/工具调用仍会正常交付，只是会话续接记忆未保存；上一轮诊断会在 `lastTurn.sessionPersistence` 标记 `failed`（不记录原始错误或凭据）。登录、账号修改、设置等需要确认落盘的操作仍会如实返回持久化错误。
-
-### 工具调用如何工作（实验性）
-
-豆包 `/chat/completion` 不读取 OpenAI 风格的原生 `tools` 字段，插件采用提示词围栏桥接：把本次 DSH 请求声明的工具、参数 Schema 和硬性执行规则写进提示词，要求模型用 ```doubao-tool 围栏输出一个 `{"name":"…","arguments":{…}}` JSON；插件解析后转成 DSH 的 `tool-call` 块。真正的文件读写、命令执行和权限校验仍由 DSH 宿主完成，插件不直接操作文件。兼容旧的整段 `{"tool_calls":[...]}` 信封以及普通 json 围栏中的已声明调用。
-
-- 有工具的轮次始终发送完整对话历史、工具契约和末尾提醒，不复用服务端增量续接；只有纯对话轮次保留增量续接。
-- 普通预设只接受本次请求声明的顶层工具名和 JSON 对象参数；元工具预设的窄读取适配见下。同一轮重复调用会去重，非法围栏不会被执行，诊断里的 `lastTurn.toolBridge` 记录声明/调用/适配/拒绝统计。
-- **Flash 精简预设等元工具预设的读取适配**：当本次只声明 `run_code`、`cua_run_code`、`skill` 等元工具而没有顶层 `read`/`read_file` 时，普通文件工具是 `run_code` 内部的 TypeScript SDK 绑定。契约和末尾提醒会明确要求模型调用 `run_code`，并在 `code` 中写 `inspect(await tools.read({ file_path: "README.md" }));`。若模型仍直接输出 `read` 或 `read_file` 的 `doubao-tool` 调用（或旧版 `tool_calls` 信封），桥接仅在本次声明了 `run_code` 且未声明顶层读取工具时做窄适配：外层改为已声明的 `run_code`，`description` 为简短说明，`code` 固定为 `inspect(await tools.read(<原参数对象 JSON>));`；`read_file` 的 `path` 会规范为 `file_path`，`offset`、`limit` 等其余参数保留。生成的代码仍由 DSH 的 `run_code` 执行并受其权限与沙箱约束，插件自身不执行工具；其他未声明工具名和普通 `json` 围栏不会转换，仍按原规则处理。`lastTurn.toolBridge.adapted` 统计最终发出的调用中有多少来自这种适配。
-- 为给请求体的 JSON 外壳留出余量，提示词预算收紧到 236000 字节；超长时仍从最旧消息开始裁剪并在提示词中注明省略数量。
+- 在 Flash 精简预设「精简混合 v3.5 balance」等只声明 `run_code`、`cua_run_code`、`skill` 等元工具而没有顶层 `read`/`read_file` 的场景下，普通文件工具是 `run_code` 内部的 TypeScript SDK 绑定。契约和末尾提醒会明确要求模型调用 `run_code`，并在 `code` 中写 `inspect(await tools.read({ file_path: "README.md" }));`。
+- 若模型仍直接输出 `read` 或 `read_file` 的 `doubao-tool` 调用（或旧版 `tool_calls` 信封），桥接仅在本次声明了 `run_code` 且未声明顶层读取工具时做窄适配：外层改为已声明的 `run_code`，`description` 为简短说明，`code` 固定为 `inspect(await tools.read(<原参数对象 JSON>));`；`read_file` 的 `path` 会规范为 `file_path`，`offset`、`limit` 等其余参数保留。生成的代码仍由 DSH 的 `run_code` 执行并受其权限与沙箱约束，插件自身不执行工具；其他未声明工具名和普通 `json` 围栏不会转换，仍按原规则处理。`lastTurn.toolBridge.adapted` 统计最终发出的调用中有多少来自这种适配。
 - 这仍是提示词模拟，模型不配合或上游内容审核拦截时可能只返回普通文字，不能保证每次都能驱动工具。
 
-### 账号池如何切换与续期
-
-- 新对话优先使用默认账号；已有对话优先留在原账号。仅在本轮尚未输出任何可见内容前，认证失效、限流、人工验证或账号正忙时才会换用可用成员。**`710022004` 风控默认是例外：立即熔断并结束本轮，不在风控后自动换账号、换链路或重发同一请求。** 换号成功后该对话归属新账号，不自动切回；已经输出半截答案后绝不会拼接另一个账号的内容。
-- **可选风控回退**：开启父项“风控自动切换中继或账号”后，只有在本轮尚未输出任何可见内容时才允许回退。若子项“优先使用受控浏览器中继”未勾选，初始入口为直连：直连触发 `710022004` 后会把当前账号计入风控/冷却，然后为**同一账号**排队一次真实受控中继尝试，并继续执行账号绑定校验；中继不匹配或不可用只记本地其他失败，不会发送提示词。若父项与子项均开启，初始入口直接是受控中继，不会先打直连；中继触发上游风控时保持当前账号熔断，仅在账号池启用且存在其他候选时按规则尝试下一个可用账号。只有在真实中继完整成功后才解除该账号的熔断/冷却，并在本次适配器进程内记住该账号后续优先走中继，避免下一轮再次撞直连。若中继也触发上游风控，或中继本地不可用，则当前账号保持熔断，并仅在账号池启用且存在其他候选时按既有顺序尝试下一个可用账号（该账号按自己的偏好/已学习路线选择直连或中继）。**中继触发风控后绝不会反向尝试直连；每次实际尝试分别计数，禁止在一次上游请求内部原地重放。** 关闭该设置时恢复到“立即熔断并结束本轮”。
-- **真实身份与传输选择**：父项关闭时默认只走直连；父项开启但未勾选子项时也以直连为初始入口。子项“优先使用受控浏览器中继”开启（蕴含父项开启）后，目标账号从一开始就通过专用 Chrome/Edge 页面提交，不再先打直连。真实中继在提交前会读取浏览器中当前登录的豆包 Cookie，并与目标账号派生 ID 比对；未登录、登录的是其他账号或身份证据不足时直接以本地错误拒绝发送，不会借用其他账号或仅凭“浏览器有 Cookie”就放行。该检查与中继偏好不改变官方桌面客户端的设备身份；需要中继的多账号场景应让专用浏览器登录目标账号并保持稳定，不要反复更换身份。
-- **路径统计**：适配器在内存中按账号与 `direct` / `relay` 分别记录上游尝试、完整结束的成功、风控、其他失败及成功率/风控率，并显示在能力页下的“诊断”；只含计数与账号派生 ID，不含提示词、回复或凭据，重启后清零，可用于比较改动前后每百次请求的风控频率。可选风控回退中的直连与中继是两次独立尝试，分别计入对应路径；自动学习到的中继路线也只保留在内存中，重启后重新从配置偏好开始。
-- 登录续期是尽力而为，不是永久免登录。成功的直连响应若轮换登录 Cookie，会自动更新凭据；从插件专用浏览器采集且已知到期时间的账号，在到期前会尝试复用已打开的专用登录浏览器续期，浏览器关闭时不会在后台冷启动它。桌面端、手动粘贴和导入的账号只能依赖响应续签，到期或上游判定失效后需要重新登录。上游撤销登录、要求验证码或浏览器已退出登录时，仍需人工处理。
-- 如果旧版本曾保存了浏览器刚登录时的过渡凭据并已提示失效，旧会话无法在浏览器关闭后自动补齐；更新后请重新扫码一次。旧条目的账号 ID 由登录 Cookie 派生，若该 Cookie 也发生了轮换，新登录会生成新的账号条目，旧的失效条目可能保留；确认新账号额度正常后可手动移除旧条目。
-- 旧版本若已保存了“已登录但没有可用额度窗口”的浏览器账号，不会自动删除；确认无需使用后可在账号列表手动移除。后台主动续期只复用专用浏览器现有登录态，不会强制退出登录或清理用户数据。
-
-其他常用命令：
+## 常用命令
 
 ```bash
 node scripts/capture-identity.mjs --status   # 查看已保存账号与熔断状态
