@@ -1,0 +1,57 @@
+name: publish-npm
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: '只校验打包与发布流程，不真正发布到 npm'
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish-npm:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+
+      - name: Upgrade npm for trusted publishing
+        run: |
+          npm i -g npm@latest
+          npm --version
+          node -e "const v=require('child_process').execFileSync('npm',['--version'],{encoding:'utf8'}).trim().split('.').map(Number); if(v[0]<11||(v[0]===11&&v[1]<5)) throw new Error('npm >= 11.5.1 is required for trusted publishing')"
+
+      - name: Verify tag matches package version
+        if: github.event_name == 'push'
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          node -e "const fs=require('fs'); const tag=process.env.TAG; const v=JSON.parse(fs.readFileSync('package.json','utf8')).version; if(tag!=='v'+v) throw new Error('tag '+tag+' does not match package.json version '+v)"
+
+      - name: Run checks
+        run: npm run check
+
+      - name: Verify package contents
+        run: |
+          node -e "const p=JSON.parse(require('child_process').execFileSync('npm',['pack','--dry-run','--json'],{encoding:'utf8'}))[0]; const bad=p.files.map(f=>f.path).filter(f=>f.startsWith('test/')||f.startsWith('node_modules/')||f.includes('.credentials.yaml')||f.includes('doubaowork-state')||f.includes('.log')); if(bad.length) throw new Error('unexpected packed files: '+bad.join(', ')); console.log('packed files:', p.files.length, 'version:', p.version)"
+
+      - name: Dry-run publish
+        if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
+        run: npm publish --dry-run --access public
+
+      - name: Publish to npm with provenance
+        if: github.event_name == 'push' || inputs.dry_run == false
+        run: npm publish --access public --provenance
