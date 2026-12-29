@@ -304,7 +304,7 @@ function makeFixtures() {
     hasAccount: true,
     config: {
       maxConcurrent: 1, minIntervalMs: 1500, jitterMs: 500, idleTimeoutSeconds: 45, requestTimeoutSeconds: 120,
-      defaultEffort: 'medium', deepThink: false, preferRelay: false, estimateUsage: true,
+      defaultEffort: 'medium', deepThink: false, preferRelay: false, autoSwitchOnRisk: false, estimateUsage: true,
     },
     circuit: { open: false }, readings: {
       quota: { value: { remainingAmount: 6705, totalAmount: null, windows: [{ name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: futureExpiry }] } },
@@ -2177,16 +2177,58 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     tree = renderSettings()
     const updatedEstimate = findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('估算用量'))[0], (n) => n.tag === 'input')[0]
     assert.equal(updatedEstimate.props.checked, false)
-    const relayLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('优先使用受控浏览器中继'))[0]
-    assert.ok(relayLabel && textOf(tree).includes('默认关闭走直连') && textOf(tree).includes('不会立即自动重发或切换其他账号'))
-    const relayToggle = findHost(relayLabel, (n) => n.tag === 'input')[0]
-    assert.equal(relayToggle.props.checked, false, 'old automatic fallback is not presented as an enabled default')
+    const capGroup = findHost(tree, (n) => n.props.role === 'group' && n.props['aria-label'] === '风控自动切换中继或账号')[0]
+    assert.ok(capGroup, 'risk auto-switch and relay preference share one Capabilities setting card')
+    assert.deepEqual(findHost(capGroup, (n) => n.tag === 'input').map((n) => n.props.type), ['checkbox', 'checkbox'], 'only the parent and its child checkbox live in this grouped card')
+    const childBox = findHost(capGroup, (n) => n.props['data-capability-child'] === 'preferRelay')[0]
+    assert.ok(childBox, 'relay preference is nested as a child option')
+    assert.equal(childBox.props.id, 'dbw-cap-preferRelay')
+    let riskSwitchLabel = findHost(capGroup, (n) => n.tag === 'label' && textOf(n).trim() === '风控自动切换中继或账号')[0]
+    let relayLabel = findHost(childBox, (n) => n.tag === 'label' && textOf(n).trim() === '优先使用受控浏览器中继')[0]
+    assert.ok(riskSwitchLabel && relayLabel)
+    assert.ok(textOf(capGroup).includes('默认关闭：风控立即熔断并结束本轮') && textOf(capGroup).includes('同一账号已绑定的受控中继') && textOf(capGroup).includes('尝试下一个可用账号'))
+    assert.ok(textOf(childBox).includes('自动切换的子选项，父项关闭时不可用') && textOf(childBox).includes('不匹配时本地拒绝'))
+    let riskSwitchToggle = findHost(riskSwitchLabel, (n) => n.tag === 'input')[0]
+    let relayToggle = findHost(relayLabel, (n) => n.tag === 'input')[0]
+    assert.equal(riskSwitchToggle.props.checked, false, 'automatic relay/account switching is opt-in and off by default')
+    assert.equal(riskSwitchToggle.props['aria-controls'], 'dbw-cap-preferRelay')
+    assert.equal(relayToggle.props.checked, false)
+    assert.equal(relayToggle.props.disabled, true, 'child relay preference is unavailable while parent is off')
+    const postsBeforeChild = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').length
+    relayToggle.props.onChange({ target: { checked: true } })
+    await flush(1)
+    assert.equal(calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').length, postsBeforeChild, 'disabled child handler is guarded even if invoked directly')
+
+    riskSwitchToggle.props.onChange({ target: { checked: true } })
+    await flush()
+    setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
+    assert.deepEqual(setting.body, { autoSwitchOnRisk: true })
+    tree = renderSettings()
+    const parentOn = findHost(tree, (n) => n.props.role === 'group' && n.props['aria-label'] === '风控自动切换中继或账号')[0]
+    riskSwitchToggle = findHost(findHost(parentOn, (n) => n.tag === 'label' && textOf(n).trim() === '风控自动切换中继或账号')[0], (n) => n.tag === 'input')[0]
+    relayToggle = findHost(findHost(findHost(parentOn, (n) => n.props['data-capability-child'] === 'preferRelay')[0], (n) => n.tag === 'label')[0], (n) => n.tag === 'input')[0]
+    assert.equal(riskSwitchToggle.props.checked, true)
+    assert.equal(relayToggle.props.disabled, false, 'child becomes available when parent is enabled')
+    assert.equal(relayToggle.props.checked, false)
     relayToggle.props.onChange({ target: { checked: true } })
     await flush()
     setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
     assert.deepEqual(setting.body, { preferRelay: true })
     tree = renderSettings()
-    assert.equal(findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('优先使用受控浏览器中继'))[0], (n) => n.tag === 'input')[0].props.checked, true)
+    const bothOn = findHost(tree, (n) => n.props.role === 'group' && n.props['aria-label'] === '风控自动切换中继或账号')[0]
+    relayToggle = findHost(findHost(findHost(bothOn, (n) => n.props['data-capability-child'] === 'preferRelay')[0], (n) => n.tag === 'label')[0], (n) => n.tag === 'input')[0]
+    assert.equal(relayToggle.props.checked, true, 'child preference is visible inside the enabled parent group')
+    assert.equal(relayToggle.props.disabled, false)
+    riskSwitchToggle = findHost(findHost(bothOn, (n) => n.tag === 'label' && textOf(n).trim() === '风控自动切换中继或账号')[0], (n) => n.tag === 'input')[0]
+    riskSwitchToggle.props.onChange({ target: { checked: false } })
+    await flush()
+    setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
+    assert.deepEqual(setting.body, { autoSwitchOnRisk: false, preferRelay: false }, 'turning off the parent also clears and disables the child')
+    tree = renderSettings()
+    const parentOff = findHost(tree, (n) => n.props.role === 'group' && n.props['aria-label'] === '风控自动切换中继或账号')[0]
+    relayToggle = findHost(findHost(findHost(parentOff, (n) => n.props['data-capability-child'] === 'preferRelay')[0], (n) => n.tag === 'label')[0], (n) => n.tag === 'input')[0]
+    assert.equal(relayToggle.props.checked, false)
+    assert.equal(relayToggle.props.disabled, true)
 
     tree = await switchTo('诊断')
     text = textOf(tree)

@@ -209,7 +209,9 @@ window.__ModuleLoader__.load({
       upstreamLevelsHint: '可选档位只来自上游模型目录公布的推理强度；没有公布时提供全部五档。',
       unsupportedEffortHint: '关闭某个档位后，如果已有会话仍选中它，请回到对话重新选择强度后再发送。',
       capabilityRelay: '优先使用受控浏览器中继',
-      capabilityRelayHint: '开启后从真实浏览器页面提交，发送前校验专用浏览器登录账号与目标一致；默认关闭走直连。无论开关如何，直连触发风控后都不会立即自动重发或切换其他账号。',
+      capabilityRiskSwitch: '风控自动切换中继或账号',
+      capabilityRiskSwitchHint: '默认关闭：风控立即熔断并结束本轮。开启后允许自动回退：默认先直连，直连触发风控且尚未输出内容时，先尝试同一账号已绑定的受控中继；中继不可用或也触发风控时，再按账号池规则尝试下一个可用账号。每个触发风控的账号仍会熔断；中继不匹配不会发送，也不会反向从风控中继重试直连。',
+      capabilityRelayHint: '自动切换的子选项，父项关闭时不可用。关闭时由直连作为初始入口；开启后从一开始就优先经真实浏览器页面提交，发送前仍校验专用浏览器登录账号与目标一致，不匹配时本地拒绝、不会借用其他账号。',
       capabilityEstimate: '估算用量',
       capabilityEstimateHint: '根据文本估算 token 用量用于展示，不代表上游计费统计。',
       runtimeTitle: '运行配置（高级）',
@@ -472,7 +474,9 @@ window.__ModuleLoader__.load({
       upstreamLevelsHint: 'Options come only from reasoning levels published by the upstream model catalog; all five levels are shown when none are published.',
       unsupportedEffortHint: 'If an existing conversation still has a disabled effort selected, reselect its reasoning effort before sending again.',
       capabilityRelay: 'Prefer controlled browser relay',
-      capabilityRelayHint: 'Submits through a real browser page and verifies that its signed-in account matches the target before sending. Off by default for direct access. In either mode, a risk response never triggers an immediate resend or another account attempt.',
+      capabilityRiskSwitch: 'Auto-switch relay or account on risk control',
+      capabilityRiskSwitchHint: 'Off by default: risk immediately trips the circuit and ends the turn. When enabled, automatic fallback is allowed: direct access is tried first, and a risk response before any visible output first tries the controlled relay bound to the same account; if that relay is unavailable or also hits risk, the next eligible pool account may be tried. Every flagged account is still tripped; a relay account mismatch never sends and risk on relay never retries direct.',
+      capabilityRelayHint: 'Child option of automatic risk switching; unavailable while the parent is off. When off, direct access is the initial route. When on, requests prefer the real browser page from the start and still verify that its signed-in account matches the target before sending; a mismatch is rejected locally and never borrows another account.',
       capabilityEstimate: 'Estimate token usage',
       capabilityEstimateHint: 'Estimates token usage from text for display; it is not upstream billing data.',
       runtimeTitle: 'Runtime settings (advanced)',
@@ -598,6 +602,7 @@ window.__ModuleLoader__.load({
       tabActive: { padding: '6px 12px', border: 'none', borderBottom: '2px solid #0969da', background: 'transparent', cursor: 'pointer', fontSize: 13, color: '#0969da', fontWeight: 600 },
       panel: { display: 'flex', flexDirection: 'column', gap: 12 },
       checkRow: { display: 'inline-flex', alignItems: 'center', gap: 6, cursor: 'pointer' },
+      capChild: { marginLeft: 18, paddingLeft: 12, borderLeft: '2px solid #d0d7de', display: 'flex', flexDirection: 'column', gap: 6 },
       checkbox: { margin: 0, accentColor: '#0969da', flex: '0 0 auto' },
       optionLabel: { color: '#57606a', fontSize: 12, whiteSpace: 'nowrap' },
       optionsDisabled: { opacity: 0.55 },
@@ -1807,9 +1812,9 @@ window.__ModuleLoader__.load({
         request('/version', t).then((res) => { if (res && res.ok !== false) setVersion(res) })
       }, [refresh])
 
-      const toggle = (key, checked) => {
+      const toggle = (key, checked, patch) => {
         setBusy(key)
-        request('/settings', t, 'POST', { [key]: checked }).then((res) => {
+        request('/settings', t, 'POST', patch || { [key]: checked }).then((res) => {
           setBusy('')
           if (res && res.ok === false) say(false, String(res.error || t('operationFailed')))
           else { say(true, t('done')); refresh() }
@@ -1837,7 +1842,10 @@ window.__ModuleLoader__.load({
         })
       }
       const definitions = [
-        { key: 'preferRelay', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.preferRelay === true },
+        {
+          key: 'autoSwitchOnRisk', title: 'capabilityRiskSwitch', hint: 'capabilityRiskSwitchHint', checked: cfg.autoSwitchOnRisk === true,
+          children: [{ key: 'preferRelay', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.preferRelay === true }],
+        },
         { key: 'estimateUsage', title: 'capabilityEstimate', hint: 'capabilityEstimateHint', checked: cfg.estimateUsage !== false },
       ]
       const capKeys = (version && Array.isArray(version.capabilities) && version.capabilities.length)
@@ -1849,13 +1857,33 @@ window.__ModuleLoader__.load({
         'model.preferences': 'capModelPrefs', diagnostics: 'capDiagnostics', 'sdk.info': 'capSdk',
       }
       return h('div', { style: styles.panel },
-        definitions.map((def) => h('div', { key: def.key, style: styles.card },
-          h('label', { style: styles.checkRow },
-            h('input', { type: 'checkbox', checked: def.checked, disabled: busy !== '', onChange: (ev) => toggle(def.key, ev.target.checked) }),
-            h('strong', null, t(def.title))
-          ),
-          h('div', { style: styles.muted }, t(def.hint))
-        )),
+        definitions.map((def) => {
+          const children = Array.isArray(def.children) ? def.children : []
+          const childLocked = busy !== '' || !def.checked
+          return h('div', { key: def.key, style: styles.card, role: children.length ? 'group' : undefined, 'aria-label': children.length ? t(def.title) : undefined },
+            h('label', { style: styles.checkRow },
+              h('input', {
+                type: 'checkbox', checked: def.checked, disabled: busy !== '', 'aria-controls': children.length ? children.map((child) => 'dbw-cap-' + child.key).join(' ') : undefined,
+                onChange: (ev) => {
+                  const checked = ev.target.checked
+                  if (children.length && !checked) toggle(def.key, checked, { [def.key]: false, ...Object.fromEntries(children.map((child) => [child.key, false])) })
+                  else toggle(def.key, checked)
+                },
+              }),
+              h('strong', null, t(def.title))
+            ),
+            h('div', { style: styles.muted }, t(def.hint)),
+            children.length ? h('div', { style: { ...styles.capChild, ...(childLocked ? styles.optionsDisabled : {}) } },
+              children.map((child) => h('div', { key: child.key, id: 'dbw-cap-' + child.key, 'data-capability-child': child.key, style: { display: 'flex', flexDirection: 'column', gap: 4 } },
+                h('label', { style: { ...styles.checkRow, ...(childLocked ? { cursor: 'default' } : {}) } },
+                  h('input', { type: 'checkbox', checked: child.checked && def.checked, disabled: childLocked, onChange: (ev) => { if (!childLocked) toggle(child.key, ev.target.checked) } }),
+                  h('span', { style: { fontWeight: 600 } }, t(child.title))
+                ),
+                h('div', { style: styles.muted }, t(child.hint))
+              ))
+            ) : null
+          )
+        }),
         h(RuntimeConfigForm, { t, config: cfg, disabled: busy !== '', saving: busy === 'runtime', say, onSave: saveRuntime }),
         h('div', { style: styles.card },
           h('strong', null, t('capabilitiesImplemented')),

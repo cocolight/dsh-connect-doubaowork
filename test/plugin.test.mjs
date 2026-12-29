@@ -344,7 +344,7 @@ test('POST /settings validates runtime values before persisting and rejects non-
       { maxConcurrent: 0 }, { maxConcurrent: 5 }, { maxConcurrent: 2.5 }, { maxConcurrent: '2' },
       { minIntervalMs: -1 }, { minIntervalMs: 60001 }, { jitterMs: 15001 },
       { idleTimeoutSeconds: 4 }, { requestTimeoutSeconds: 1801 }, { requestTimeoutSeconds: null },
-      { preferRelay: 'yes' }, { estimateUsage: 1 }, { defaultEffort: 'ultra' },
+      { preferRelay: 'yes' }, { autoSwitchOnRisk: 'yes' }, { estimateUsage: 1 }, { defaultEffort: 'ultra' },
       { cdpPort: 9555 }, { autoRefreshMinutes: 5 }, { riskCooldownMinutes: 1 }, { deepThink: true },
     ]
     for (const patch of invalidPatches) {
@@ -381,15 +381,18 @@ test('POST /settings validates runtime values before persisting and rejects non-
     assert.equal(current.requestTimeoutSeconds, 1800)
 
     assert.equal(current.preferRelay, false)
-    const retired = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false, autoRelayFallback: true, preferRelay: true })
+    assert.equal(current.autoSwitchOnRisk, false)
+    const retired = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false, autoRelayFallback: true, preferRelay: true, autoSwitchOnRisk: true })
     assert.equal(retired.status, 200)
     assert.equal(retired.body.config.estimateUsage, false)
     assert.equal(retired.body.config.preferRelay, true)
+    assert.equal(retired.body.config.autoSwitchOnRisk, true)
     assert.equal('showPointsCapsule' in retired.body.config, false)
     assert.equal('autoRelayFallback' in retired.body.config, false)
     assert.equal('showPointsCapsule' in edited[1].config, false)
     assert.equal('autoRelayFallback' in edited[1].config, false)
     assert.equal(edited[1].config.preferRelay, true)
+    assert.equal(edited[1].config.autoSwitchOnRisk, true)
 
     failEdit = true
     const failed = await call('/settings', 'POST', { maxConcurrent: 1 })
