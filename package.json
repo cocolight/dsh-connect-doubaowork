@@ -2,7 +2,7 @@
   "name": "dsh-connect-doubaowork",
   "displayName": "dsh-connect-doubaowork",
   "description": "把本机豆包工作模型接入 DeepSeek Harness：同源身份绑定、直连快轨 + CDP 中继兜底、真增量续接、terminated 重试与 710022004 风控熔断。",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "main": "./index.js",
   "exports": {
