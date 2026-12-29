@@ -20,6 +20,14 @@ dsh plugin --profile desktop add github:cocolight/dsh-connect-doubaowork#<commit
 2. 在 `~/.dsh/profiles/desktop/package.json` 的 `dsh.profile.bundles` 中加入 `dsh-connect-doubaowork`。
 3. 重启 DSH。
 
+### 发布到 npm（GitHub Actions 可信发布）
+
+包名为 `dsh-connect-doubaowork`，registry 为 `https://registry.npmjs.org/`。后续版本通过 GitHub OIDC 可信发布（Trusted Publishing）自动带 provenance 发布，无需长期 npm token。
+
+1. **一次性发布首版**（npm 上尚无该包时，在干净 checkout 的本机终端执行）：`npm login --auth-type=web`（用 GitHub 关联的 npm 账号授权本机 CLI）、`npm whoami`、`npm publish --access public`（也可直接发布已校验的 GitHub Release tgz：`npm publish ./dsh-connect-doubaowork-<version>.tgz --access public`），再用 `npm view dsh-connect-doubaowork version` 验证。
+2. **配置可信发布**：在 npmjs.com 打开该包 → Settings → Trusted Publisher → GitHub Actions，填写 owner `cocolight`、repo `dsh-connect-doubaowork`、workflow `publish.yml`，Environment 留空。
+3. **后续自动发布**：推送 `v*` tag 后，`.github/workflows/publish.yml` 会校验 tag 与 `package.json` 版本一致、运行 `npm run check`、核对打包内容，再执行 `npm publish --access public --provenance`。也可在 Actions 手动触发 `workflow_dispatch`（默认 dry-run）先做发布预检。npm 版本不可重复发布，升级版本需先更新 `package.json` 并打新 tag。
+
 ## 使用
 
 1. 登录账号（二选一）：
