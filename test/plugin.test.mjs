@@ -291,9 +291,11 @@ test('POST /settings persists runtime options and strips the retired capsule key
       return JSON.parse(text)
     }
     assert.equal('showPointsCapsule' in (await call('/status', 'GET')).config, false)
-    const saved = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false })
+    const saved = await call('/settings', 'POST', { estimateUsage: false, showPointsCapsule: false, taskModeFallback: true })
     assert.equal(saved.ok, true)
     assert.equal(saved.config.estimateUsage, false)
+    assert.equal(saved.config.taskModeFallback, true)
+    assert.equal(edited[0].taskModeFallback, true)
     assert.equal('showPointsCapsule' in saved.config, false)
     assert.equal(edited[0].estimateUsage, false)
     assert.equal('showPointsCapsule' in edited[0], false)
@@ -344,7 +346,7 @@ test('POST /settings validates runtime values before persisting and rejects non-
       { maxConcurrent: 0 }, { maxConcurrent: 5 }, { maxConcurrent: 2.5 }, { maxConcurrent: '2' },
       { minIntervalMs: -1 }, { minIntervalMs: 60001 }, { jitterMs: 15001 },
       { idleTimeoutSeconds: 4 }, { requestTimeoutSeconds: 1801 }, { requestTimeoutSeconds: null },
-      { preferRelay: 'yes' }, { autoSwitchOnRisk: 'yes' }, { estimateUsage: 1 }, { defaultEffort: 'ultra' },
+      { preferRelay: 'yes' }, { autoSwitchOnRisk: 'yes' }, { taskModeFallback: 'yes' }, { estimateUsage: 1 }, { defaultEffort: 'ultra' },
       { cdpPort: 9555 }, { autoRefreshMinutes: 5 }, { riskCooldownMinutes: 1 }, { deepThink: true },
     ]
     for (const patch of invalidPatches) {

@@ -15,6 +15,8 @@ test('Config schema fills defaults for empty input', () => {
   assert.equal(cfg.preferRelay, false)
   assert.equal(cfg.autoSwitchOnRisk, DEFAULTS.autoSwitchOnRisk)
   assert.equal(cfg.autoSwitchOnRisk, false, 'automatic switching after a risk signal is opt-in')
+  assert.equal(cfg.taskModeFallback, DEFAULTS.taskModeFallback)
+  assert.equal(cfg.taskModeFallback, false, 'work-task fallback is opt-in and off by default')
   assert.equal('autoRelayFallback' in cfg, false)
   assert.equal(cfg.deepThink, DEFAULTS.deepThink)
   assert.equal(cfg.defaultEffort, DEFAULTS.defaultEffort)
@@ -26,7 +28,7 @@ test('Config schema fills defaults for empty input', () => {
 })
 
 test('Config schema accepts valid overrides', () => {
-  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, estimateUsage: false, preferRelay: true, autoSwitchOnRisk: true })
+  const cfg = readConfig({ maxConcurrent: 2, minIntervalMs: 1000, deepThink: true, defaultEffort: 'high', cdpPort: 9444, estimateUsage: false, preferRelay: true, autoSwitchOnRisk: true, taskModeFallback: true })
   assert.equal(cfg.maxConcurrent, 2)
   assert.equal(cfg.minIntervalMs, 1000)
   assert.equal(cfg.deepThink, true)
@@ -35,6 +37,7 @@ test('Config schema accepts valid overrides', () => {
   assert.equal(cfg.estimateUsage, false)
   assert.equal(cfg.preferRelay, true)
   assert.equal(cfg.autoSwitchOnRisk, true)
+  assert.equal(cfg.taskModeFallback, true)
 })
 
 test('Config schema rejects invalid values loudly', () => {
@@ -46,6 +49,7 @@ test('Config schema rejects invalid values loudly', () => {
   if (!usingSchemastery) {
     assert.throws(() => normalizeConfig({ preferRelay: 'yes' }))
     assert.throws(() => normalizeConfig({ autoSwitchOnRisk: 'yes' }))
+    assert.throws(() => normalizeConfig({ taskModeFallback: 'yes' }))
   }
 })
 
@@ -76,5 +80,6 @@ test('Config is Standard Schema compatible', () => {
   Config({ preferRelay: true, autoSwitchOnRisk: true })
   assert.throws(() => Config({ preferRelay: 'yes' }))
   assert.throws(() => Config({ autoSwitchOnRisk: 'yes' }))
+  assert.throws(() => Config({ taskModeFallback: 'yes' }))
   assert.ok(Config && Config['~standard'] && typeof Config['~standard'].validate === 'function')
 })

@@ -407,3 +407,134 @@ test('session persistence EPERM after a completed text turn still finishes norma
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('task-mode fallback emits mapped DSH tool call after path one produced no tool call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-p2-ok-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    let fallbackCalls = 0
+    class FallbackAdapter extends DoubaoWorkAdapter {
+      async runTaskFallback() {
+        fallbackCalls += 1
+        return { used: true, status: 'tool-calls', reason: 'DSH_TOOL_HANDOFF', commands: 1, mapped: 1,
+          calls: [{ name: 'read_file', arguments: JSON.stringify({ path: 'README.md' }) }] }
+      }
+    }
+    const adapter = new FallbackAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true, taskModeFallback: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-p2' } }],
+        ['CHUNK_DELTA', { text: '这次只回答文字，没有调用工具。' }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-p2-ok', tools, messages: [{ role: 'user', content: 'read README.md' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(fallbackCalls, 1)
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block?.type === 'tool-call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].block.name, 'read_file')
+    assert.deepEqual(JSON.parse(calls[0].block.arguments), { path: 'README.md' })
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').length, 0, 'path one prose must not leak before the fallback tool call')
+    assert.equal(chunks.at(-1).reason.kind, 'tool-calls')
+    assert.equal(adapter.lastTurn.taskFallback.status, 'tool-calls')
+    assert.equal(adapter.lastTurn.taskFallback.reason, 'DSH_TOOL_HANDOFF')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('task-mode fallback stays off by default and is skipped when path one already emits a tool call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-p2-off-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const F = String.fromCharCode(96, 96, 96)
+    const reply = F + 'doubao-tool\n' + JSON.stringify({ name: 'read_file', arguments: { path: 'README.md' } }) + '\n' + F
+    let fallbackCalls = 0
+    class FallbackAdapter extends DoubaoWorkAdapter {
+      async runTaskFallback() { fallbackCalls += 1; return { used: true, status: 'no-calls' } }
+    }
+    const adapter = new FallbackAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true, taskModeFallback: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-p2-off' } }],
+        ['CHUNK_DELTA', { text: reply }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-p2-off', tools, messages: [{ role: 'user', content: 'read' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(fallbackCalls, 0)
+    assert.equal(chunks.some((c) => c.type === 'block-end' && c.block?.type === 'tool-call'), true)
+    assert.equal(adapter.lastTurn.taskFallback, undefined)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('task-mode fallback failure still delivers path one text and stop with a diagnostic marker', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-p2-fail-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    class FallbackAdapter extends DoubaoWorkAdapter {
+      async runTaskFallback() { return { used: true, status: 'failed', reason: 'ACK_710010702', commands: 0, mapped: 0 } }
+    }
+    const adapter = new FallbackAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true, taskModeFallback: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-p2-fail' } }],
+        ['CHUNK_DELTA', { text: '路径一纯文字回答' }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-p2-fail', tools, messages: [{ role: 'user', content: 'hi' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), '路径一纯文字回答')
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    assert.equal(adapter.lastTurn.taskFallback.status, 'failed')
+    assert.equal(adapter.lastTurn.taskFallback.reason, 'ACK_710010702')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('upstream risk error never triggers task-mode fallback', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-p2-risk-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const tools = [{ name: 'read_file', description: 'read', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    let fallbackCalls = 0
+    class FallbackAdapter extends DoubaoWorkAdapter {
+      async runTaskFallback() { fallbackCalls += 1; return { used: true, status: 'no-calls' } }
+    }
+    const adapter = new FallbackAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true, taskModeFallback: true },
+      fetchImpl: async () => sseResponse([['STREAM_ERROR', { error_code: 710022004, error_msg: 'rate limit' }]]),
+    })
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-p2-risk', tools, messages: [{ role: 'user', content: 'hi' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(fallbackCalls, 0)
+    assert.equal(chunks.at(-1).reason.kind, 'error')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})

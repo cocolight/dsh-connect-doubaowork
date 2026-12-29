@@ -8,7 +8,11 @@
  * declares only DSH's meta tools (run_code/cua_run_code/skill) and checks that
  * a direct read or a native run_code reply becomes a valid run_code read call.
  * It NEVER executes the tool, never edits a workspace file, and never writes
- * host credentials. This consumes one account request; a
+ * host credentials. With DOUBAO_SMOKE_SCENARIO=task-fallback the first path-one
+ * reply is replaced by a synthetic prose-only SSE so the experimental work-task
+ * fallback runs against the real upstream once; its .sessions/ bookkeeping is
+ * confined to the isolated temp directory.
+ * This consumes account requests; a
  * cooling/circuited account is reported as-is and never resumed here.
  */
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -125,11 +129,12 @@ try {
     const circuit = createCircuitBreaker({ cooldownMs: 60_000 })
     const adapter = new DoubaoWorkAdapter({
       store, channel, circuit,
-      config: { deepThink: false, defaultEffort: 'low', estimateUsage: true, requestTimeoutSeconds: 60, idleTimeoutSeconds: 30 },
+      config: { deepThink: false, defaultEffort: 'low', estimateUsage: true, requestTimeoutSeconds: 60, idleTimeoutSeconds: 30, taskModeFallback: process.env.DOUBAO_SMOKE_SCENARIO === 'task-fallback' },
     })
     const model = process.env.DOUBAO_SMOKE_MODEL || '0'
     const scenario = process.env.DOUBAO_SMOKE_SCENARIO || 'direct-read'
     const isFlashLean = scenario === 'flash-lean-read'
+    const isTaskFallback = scenario === 'task-fallback'
     const tools = isFlashLean ? [
       {
         name: 'run_code',
@@ -158,6 +163,9 @@ try {
           required: ['name'],
         },
       },
+    ] : isTaskFallback ? [
+      { name: 'read_file', description: 'Read a UTF-8 text file from the current DSH workspace.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } },
+      { name: 'fl_bash', description: 'Run a shell command in the current DSH workspace.', parameters: { type: 'object', properties: { command: { type: 'string' } }, required: ['command'] } },
     ] : [{
       name: 'read_file',
       description: 'Read a UTF-8 text file from the current DSH workspace.',
@@ -173,8 +181,23 @@ try {
         ? '只做一件事：读取当前工作区的 README.md，并告诉我第一行的一级标题。不要修改文件，不要执行终端命令；必须真正读取文件，不能凭猜测回答。'
         : '请调用 read_file 工具读取当前工作区的 README.md 开头，参数 path 为 "README.md"。只发起工具调用并等待工具结果；不要凭猜测回答文件内容，也不要让用户手工执行。',
     }]
+    let firstRequest = true
+    const fetchImpl = isTaskFallback ? async (url, init) => {
+      if (firstRequest) {
+        firstRequest = false
+        return new Response(new ReadableStream({ start(c) {
+          const enc = new TextEncoder()
+          c.enqueue(enc.encode('event: SSE_ACK\ndata: ' + JSON.stringify({ ack_client_meta: { conversation_id: 'smoke-fallback-prose' } }) + '\n\n'))
+          c.enqueue(enc.encode('event: CHUNK_DELTA\ndata: ' + JSON.stringify({ text: '这一轮先用纯文字回答，不发起工具调用。' }) + '\n\n'))
+          c.enqueue(enc.encode('event: SSE_REPLY_END\ndata: ' + JSON.stringify({ end_type: 1 }) + '\n\n'))
+          c.close()
+        } }), { status: 200, headers: { 'content-type': 'text/event-stream' } })
+      }
+      return globalThis.fetch(url, init)
+    } : undefined
+    if (fetchImpl) adapter.fetchImpl = fetchImpl
     const chunks = []
-    for await (const c of adapter.stream({ account: acc, model, sessionId: 'tool-smoke-' + Date.now(), tools, messages, reasoningEffort: 'low' })) chunks.push(c)
+    for await (const c of adapter.stream({ account: acc, model, sessionId: 'tool-smoke-' + Date.now(), tools, messages, reasoningEffort: 'low', workspaceRoot: dir })) chunks.push(c)
     const calls = chunks.filter((c) => c.type === 'block-end' && c.block?.type === 'tool-call').map((c) => c.block)
     const parsedCalls = calls.map((call) => {
       let args
@@ -196,7 +219,12 @@ try {
     console.log('FINISH:', JSON.stringify(finish))
     console.log('LAST_TURN:', JSON.stringify(adapter.lastTurn))
     const completesWithCalls = Boolean(finish && finish.type === 'finish' && finish.reason?.kind === 'tool-calls')
-    const ok = isFlashLean
+    const ok = isTaskFallback
+      ? completesWithCalls
+        && parsedCalls.length > 0
+        && adapter.lastTurn?.taskFallback?.used === true
+        && adapter.lastTurn.taskFallback.status === 'tool-calls'
+      : isFlashLean
       ? completesWithCalls
         && parsedCalls.length > 0
         && parsedCalls.every((call) => call.name === 'run_code' && call.parsedObject && typeof call.description === 'string' && call.description.trim().length > 0 && typeof call.code === 'string' && /tools\.read\(/.test(call.code) && /file_path/.test(call.code) && /README\.md/.test(call.code))
