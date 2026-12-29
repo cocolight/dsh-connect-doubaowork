@@ -195,6 +195,50 @@ test('fenced tool bridge streams prose first and emits a declared call after cle
   }
 })
 
+test('meta-tool preset adapts a direct read fence to run_code and reports adapted stats', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-ptc-read-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const reply = '我先通过元工具读取。\n' + F + 'doubao-tool\n' + JSON.stringify({ name: 'read', arguments: { file_path: 'README.md' } }) + '\n' + F
+    const adapter = new DoubaoWorkAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-ptc-read' } }],
+        ['CHUNK_DELTA', { text: reply.slice(0, 15) }],
+        ['CHUNK_DELTA', { text: reply.slice(15) }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const tools = [
+      { name: 'cua_run_code', description: 'Run desktop code', parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } }, required: ['code', 'description'] } },
+      { name: 'run_code', description: 'Execute TypeScript against SDK tools', parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } }, required: ['code', 'description'] } },
+      { name: 'skill', description: 'Load a skill', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+    ]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-ptc-read', tools, messages: [{ role: 'user', content: '读取 README.md' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), '我先通过元工具读取。\n')
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block.type === 'tool-call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].block.name, 'run_code')
+    const args = JSON.parse(calls[0].block.arguments)
+    assert.equal(args.description, 'Read file via SDK compatibility bridge')
+    assert.equal(args.code, 'inspect(await tools.read({"file_path":"README.md"}));')
+    assert.equal(chunks.at(-1).reason.kind, 'tool-calls')
+    assert.equal(adapter.lastTurn.reason, 'tool-calls')
+    assert.equal(adapter.lastTurn.toolBridge.declared, 3)
+    assert.equal(adapter.lastTurn.toolBridge.calls, 1)
+    assert.equal(adapter.lastTurn.toolBridge.adapted, 1)
+    assert.equal(adapter.lastTurn.toolBridge.rejected, 0)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
 test('fenced tool bridge dedupes calls within one reply and keeps block order valid', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-multi-'))
   try {

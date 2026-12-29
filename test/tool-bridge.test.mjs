@@ -166,3 +166,119 @@ test('streaming across arbitrary chunk boundaries matches whole-reply parsing', 
     assert.deepEqual(merged(events), expected, 'chunk size ' + size)
   }
 })
+
+const metaTools = [
+  {
+    name: 'cua_run_code',
+    description: 'Run a TypeScript program for desktop applications.',
+    parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } }, required: ['code', 'description'] },
+  },
+  {
+    name: 'run_code',
+    description: 'Execute a TypeScript program against the available tools.',
+    parameters: { type: 'object', properties: { code: { type: 'string' }, description: { type: 'string' } }, required: ['code', 'description'] },
+  },
+  { name: 'skill', description: 'Load the full instructions for a skill.', parameters: { type: 'object', properties: { name: { type: 'string' } }, required: ['name'] } },
+]
+
+const adaptedCall = (name, args) => {
+  const readArgs = name === 'read_file'
+    ? Object.fromEntries(Object.entries({ ...args, ...(args.path !== undefined && args.file_path === undefined ? { file_path: args.path } : {}) }).filter(([key]) => key !== 'path'))
+    : args
+  return {
+    name: 'run_code',
+    arguments: JSON.stringify({
+      description: 'Read file via SDK compatibility bridge',
+      code: 'inspect(await tools.read(' + JSON.stringify(readArgs) + '));',
+    }),
+  }
+}
+
+test('Flash lean meta-tool contract teaches run_code SDK invocation without changing standard contracts', () => {
+  const contract = renderToolContract(metaTools)
+  assert.match(contract, /元工具预设/)
+  assert.match(contract, /"name":"run_code"/)
+  assert.match(contract, /inspect\(await tools\.read/)
+  assert.match(contract, /不要直接调用未声明的/)
+  const reminder = renderToolReminder(metaTools)
+  assert.match(reminder, /元工具预设/)
+  assert.match(reminder, /run_code/)
+  assert.match(reminder, /tools\.read/)
+  assert.doesNotMatch(renderToolContract(tools), /元工具预设/)
+  assert.doesNotMatch(renderToolReminder(tools), /元工具预设/)
+})
+
+test('meta-tool preset adapts direct read into declared run_code with original object arguments', () => {
+  const args = { file_path: 'README.md', offset: 1, limit: 20 }
+  const { events, stats } = run(fence('doubao-tool', JSON.stringify({ name: 'read', arguments: args })), metaTools)
+  assert.deepEqual(events, [{ type: 'tool-call', ...adaptedCall('read', args) }])
+  assert.equal(stats.calls, 1)
+  assert.equal(stats.adapted, 1)
+  assert.equal(stats.rejected, 0)
+  assert.equal(stats.declared, 3)
+})
+
+test('meta-tool preset adapts read_file path alias while preserving other fields', () => {
+  const args = { path: 'docs/a b.txt', offset: 2, limit: 5 }
+  const { events, stats } = run(fence('doubao-tool', JSON.stringify({ name: 'read_file', arguments: JSON.stringify(args) })), metaTools)
+  assert.deepEqual(events, [{ type: 'tool-call', ...adaptedCall('read_file', args) }])
+  const generated = JSON.parse(events[0].arguments).code
+  assert.equal(generated.includes('"path"'), false)
+  assert.equal(stats.adapted, 1)
+})
+
+test('read adaptation only applies to run_code meta presets without declared read tools', () => {
+  const body = fence('doubao-tool', JSON.stringify({ name: 'read', arguments: { file_path: 'README.md' } }))
+  const direct = [...metaTools, { name: 'read', description: 'Read a file', parameters: { type: 'object', properties: { file_path: { type: 'string' } } } }]
+  const directRun = run(body, direct)
+  assert.equal(directRun.events[0].name, 'read')
+  assert.equal(directRun.stats.adapted, 0)
+  const noMeta = run(body, tools)
+  assert.equal(noMeta.events.some((event) => event.type === 'tool-call'), false)
+  assert.match(noMeta.events[0].text, /未在本次请求中声明/)
+  assert.equal(noMeta.stats.rejected, 1)
+  const noRunCode = run(body, metaTools.filter((tool) => tool.name !== 'run_code'))
+  assert.equal(noRunCode.events.some((event) => event.type === 'tool-call'), false)
+  assert.equal(noRunCode.stats.adapted, 0)
+  assert.equal(noRunCode.stats.rejected, 1)
+})
+
+test('plain json fences and other undeclared tools are not adapted', () => {
+  const plain = fence('json', JSON.stringify({ name: 'read', arguments: { file_path: 'README.md' } }))
+  const ordinary = run(plain, metaTools)
+  assert.equal(ordinary.events.some((event) => event.type === 'tool-call'), false)
+  assert.equal(ordinary.events.map((event) => event.text).join(''), plain)
+  assert.equal(ordinary.stats.adapted, 0)
+  assert.equal(ordinary.stats.rejected, 0)
+  const write = run(fence('doubao-tool', JSON.stringify({ name: 'write', arguments: { file_path: 'x.txt', content: 'x' } })), metaTools)
+  assert.equal(write.events.some((event) => event.type === 'tool-call'), false)
+  assert.match(write.events[0].text, /工具 write 未在本次请求中声明/)
+  assert.equal(write.stats.adapted, 0)
+  assert.equal(write.stats.rejected, 1)
+})
+
+test('legacy read envelopes are adapted under meta-tool presets', () => {
+  const legacy = JSON.stringify({ tool_calls: [{ name: 'read', arguments: { file_path: 'README.md' } }] })
+  const raw = run(legacy, metaTools)
+  assert.deepEqual(raw.events, [{ type: 'tool-call', ...adaptedCall('read', { file_path: 'README.md' }) }])
+  assert.equal(raw.stats.legacy, true)
+  assert.equal(raw.stats.adapted, 1)
+  assert.deepEqual(parseLegacyToolEnvelope(legacy, metaTools), { calls: [adaptedCall('read', { file_path: 'README.md' })] })
+})
+
+test('adapted calls share dedupe and per-reply cap accounting', () => {
+  const call = (path) => fence('doubao-tool', JSON.stringify({ name: 'read', arguments: { file_path: path } }))
+  const alias = fence('doubao-tool', JSON.stringify({ name: 'read_file', arguments: { path: 'a.txt' } }))
+  const duplicate = run(call('a.txt') + '\n' + alias, metaTools)
+  assert.equal(duplicate.events.filter((event) => event.type === 'tool-call').length, 1)
+  assert.equal(duplicate.stats.calls, 1)
+  assert.equal(duplicate.stats.adapted, 1)
+  assert.equal(duplicate.stats.deduped, 1)
+  const many = Array.from({ length: MAX_CALLS_PER_REPLY + 2 }, (_, i) => call('f' + i + '.txt')).join('\n')
+  const capped = run(many, metaTools)
+  assert.equal(capped.events.filter((event) => event.type === 'tool-call').length, MAX_CALLS_PER_REPLY)
+  assert.equal(capped.stats.calls, MAX_CALLS_PER_REPLY)
+  assert.equal(capped.stats.adapted, MAX_CALLS_PER_REPLY)
+  assert.equal(capped.stats.overflow, 2)
+  assert.match(capped.events.filter((event) => event.type === 'text').map((event) => event.text).join(''), /最多允许 8/)
+})
