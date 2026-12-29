@@ -49,7 +49,7 @@ jobs:
 
       - name: Verify package contents
         run: |
-          node -e "const p=JSON.parse(require('child_process').execFileSync('npm',['pack','--dry-run','--json'],{encoding:'utf8'}))[0]; const bad=p.files.map(f=>f.path).filter(f=>f.startsWith('test/')||f.startsWith('node_modules/')||f.includes('.credentials.yaml')||f.includes('doubaowork-state')||f.includes('.log')); if(bad.length) throw new Error('unexpected packed files: '+bad.join(', ')); console.log('packed files:', p.files.length, 'version:', p.version)"
+          node -e "const raw=require('child_process').execFileSync('npm',['pack','--dry-run','--json'],{encoding:'utf8',stdio:['ignore','pipe','ignore']}); const parsed=JSON.parse(raw.slice(raw.search(/[\[{]/))); const p=Array.isArray(parsed)?parsed[0]:parsed; if(!p||!Array.isArray(p.files)) throw new Error('unexpected npm pack output'); const bad=p.files.map(f=>f.path).filter(f=>f.startsWith('test/')||f.startsWith('node_modules/')||f.includes('.credentials.yaml')||f.includes('doubaowork-state')||f.includes('.log')); if(bad.length) throw new Error('unexpected packed files: '+bad.join(', ')); console.log('packed files:', p.files.length, 'version:', p.version)"
 
       - name: Dry-run publish
         if: github.event_name == 'workflow_dispatch' && inputs.dry_run == true
