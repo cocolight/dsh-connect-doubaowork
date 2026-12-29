@@ -52,7 +52,8 @@ node scripts/capture-identity.mjs --import-existing
 豆包 `/chat/completion` 不读取 OpenAI 风格的原生 `tools` 字段，插件采用提示词围栏桥接：把本次 DSH 请求声明的工具、参数 Schema 和硬性执行规则写进提示词，要求模型用 ```doubao-tool 围栏输出一个 `{"name":"…","arguments":{…}}` JSON；插件解析后转成 DSH 的 `tool-call` 块。真正的文件读写、命令执行和权限校验仍由 DSH 宿主完成，插件不直接操作文件。兼容旧的整段 `{"tool_calls":[...]}` 信封以及普通 json 围栏中的已声明调用。
 
 - 有工具的轮次始终发送完整对话历史、工具契约和末尾提醒，不复用服务端增量续接；只有纯对话轮次保留增量续接。
-- 只接受本次请求声明的工具名和 JSON 对象参数；同一轮重复调用会去重，非法围栏不会被执行，诊断里的 `lastTurn.toolBridge` 记录声明/调用/拒绝统计。
+- 普通预设只接受本次请求声明的顶层工具名和 JSON 对象参数；元工具预设的窄读取适配见下。同一轮重复调用会去重，非法围栏不会被执行，诊断里的 `lastTurn.toolBridge` 记录声明/调用/适配/拒绝统计。
+- **Flash 精简预设等元工具预设的读取适配**：当本次只声明 `run_code`、`cua_run_code`、`skill` 等元工具而没有顶层 `read`/`read_file` 时，普通文件工具是 `run_code` 内部的 TypeScript SDK 绑定。契约和末尾提醒会明确要求模型调用 `run_code`，并在 `code` 中写 `inspect(await tools.read({ file_path: "README.md" }));`。若模型仍直接输出 `read` 或 `read_file` 的 `doubao-tool` 调用（或旧版 `tool_calls` 信封），桥接仅在本次声明了 `run_code` 且未声明顶层读取工具时做窄适配：外层改为已声明的 `run_code`，`description` 为简短说明，`code` 固定为 `inspect(await tools.read(<原参数对象 JSON>));`；`read_file` 的 `path` 会规范为 `file_path`，`offset`、`limit` 等其余参数保留。生成的代码仍由 DSH 的 `run_code` 执行并受其权限与沙箱约束，插件自身不执行工具；其他未声明工具名和普通 `json` 围栏不会转换，仍按原规则处理。`lastTurn.toolBridge.adapted` 统计最终发出的调用中有多少来自这种适配。
 - 为给请求体的 JSON 外壳留出余量，提示词预算收紧到 236000 字节；超长时仍从最旧消息开始裁剪并在提示词中注明省略数量。
 - 这仍是提示词模拟，模型不配合或上游内容审核拦截时可能只返回普通文字，不能保证每次都能驱动工具。
 

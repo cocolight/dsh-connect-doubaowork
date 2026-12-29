@@ -4,8 +4,11 @@
  * Sends ONE request using a read-only copy of the current DSH-host credential
  * record (kept in memory) and a temporary copy of the desensitized plugin state.
  * It checks that the adapter returns a valid tool-call block for the declared
- * harmless read tool. It NEVER executes the tool, never edits a workspace file,
- * and never writes host credentials. This consumes one account request; a
+ * harmless read tool. With DOUBAO_SMOKE_SCENARIO=flash-lean-read it instead
+ * declares only DSH's meta tools (run_code/cua_run_code/skill) and checks that
+ * a direct read or a native run_code reply becomes a valid run_code read call.
+ * It NEVER executes the tool, never edits a workspace file, and never writes
+ * host credentials. This consumes one account request; a
  * cooling/circuited account is reported as-is and never resumed here.
  */
 import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
@@ -125,7 +128,37 @@ try {
       config: { deepThink: false, defaultEffort: 'low', estimateUsage: true, requestTimeoutSeconds: 60, idleTimeoutSeconds: 30 },
     })
     const model = process.env.DOUBAO_SMOKE_MODEL || '0'
-    const tools = [{
+    const scenario = process.env.DOUBAO_SMOKE_SCENARIO || 'direct-read'
+    const isFlashLean = scenario === 'flash-lean-read'
+    const tools = isFlashLean ? [
+      {
+        name: 'run_code',
+        description: 'Execute a TypeScript program against the available tools. Call SDK tools as await tools.read({ file_path: "README.md" }) and show output with inspect(...).',
+        parameters: {
+          type: 'object',
+          properties: { code: { type: 'string' }, description: { type: 'string' } },
+          required: ['code', 'description'],
+        },
+      },
+      {
+        name: 'cua_run_code',
+        description: 'Run a TypeScript program to observe and operate desktop applications.',
+        parameters: {
+          type: 'object',
+          properties: { code: { type: 'string' }, description: { type: 'string' } },
+          required: ['code', 'description'],
+        },
+      },
+      {
+        name: 'skill',
+        description: 'Load the full instructions for a skill.',
+        parameters: {
+          type: 'object',
+          properties: { name: { type: 'string' } },
+          required: ['name'],
+        },
+      },
+    ] : [{
       name: 'read_file',
       description: 'Read a UTF-8 text file from the current DSH workspace.',
       parameters: {
@@ -136,7 +169,9 @@ try {
     }]
     const messages = [{
       role: 'user',
-      content: '请调用 read_file 工具读取当前工作区的 README.md 开头，参数 path 为 "README.md"。只发起工具调用并等待工具结果；不要凭猜测回答文件内容，也不要让用户手工执行。',
+      content: isFlashLean
+        ? '只做一件事：读取当前工作区的 README.md，并告诉我第一行的一级标题。不要修改文件，不要执行终端命令；必须真正读取文件，不能凭猜测回答。'
+        : '请调用 read_file 工具读取当前工作区的 README.md 开头，参数 path 为 "README.md"。只发起工具调用并等待工具结果；不要凭猜测回答文件内容，也不要让用户手工执行。',
     }]
     const chunks = []
     for await (const c of adapter.stream({ account: acc, model, sessionId: 'tool-smoke-' + Date.now(), tools, messages, reasoningEffort: 'low' })) chunks.push(c)
@@ -144,20 +179,32 @@ try {
     const parsedCalls = calls.map((call) => {
       let args
       try { args = JSON.parse(call.arguments) } catch {}
-      return { name: call.name, arguments: call.arguments, parsedObject: Boolean(args && typeof args === 'object' && !Array.isArray(args)), parsedPath: args?.path }
+      const object = Boolean(args && typeof args === 'object' && !Array.isArray(args))
+      return {
+        name: call.name, arguments: call.arguments, parsedObject: object,
+        parsedPath: args?.path ?? args?.file_path,
+        ...(isFlashLean ? { description: args?.description, code: typeof args?.code === 'string' ? args.code.slice(0, 800) : undefined } : {}),
+      }
     })
     const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
     const finish = chunks.at(-1)
+    console.log('SCENARIO:', scenario)
     console.log('MODEL:', model)
     console.log('CHUNK_TYPES:', JSON.stringify([...new Set(chunks.map((c) => c.type))]))
     console.log('TEXT_HEAD:', JSON.stringify(text.slice(0, 400)))
     console.log('CALLS:', JSON.stringify(parsedCalls))
     console.log('FINISH:', JSON.stringify(finish))
     console.log('LAST_TURN:', JSON.stringify(adapter.lastTurn))
-    const ok = Boolean(finish && finish.type === 'finish' && finish.reason?.kind === 'tool-calls')
-      && parsedCalls.length > 0
-      && parsedCalls.every((call) => call.name === 'read_file' && call.parsedObject)
-      && parsedCalls.some((call) => call.parsedPath === 'README.md')
+    const completesWithCalls = Boolean(finish && finish.type === 'finish' && finish.reason?.kind === 'tool-calls')
+    const ok = isFlashLean
+      ? completesWithCalls
+        && parsedCalls.length > 0
+        && parsedCalls.every((call) => call.name === 'run_code' && call.parsedObject && typeof call.description === 'string' && call.description.trim().length > 0 && typeof call.code === 'string' && /tools\.read\(/.test(call.code) && /file_path/.test(call.code) && /README\.md/.test(call.code))
+        && Number.isInteger(adapter.lastTurn?.toolBridge?.adapted) && adapter.lastTurn.toolBridge.adapted >= 0
+      : completesWithCalls
+        && parsedCalls.length > 0
+        && parsedCalls.every((call) => call.name === 'read_file' && call.parsedObject)
+        && parsedCalls.some((call) => call.parsedPath === 'README.md')
     console.log('SMOKE_OK:', ok)
     exitCode = ok ? 0 : 1
   }
