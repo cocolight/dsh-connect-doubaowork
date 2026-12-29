@@ -2166,6 +2166,11 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     let tree = await switchTo('能力')
     let text = textOf(tree)
     assert.ok(text.includes('估算用量'))
+    const fallbackLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('工作任务 tool_local 兜底'))[0]
+    assert.ok(fallbackLabel, 'path-two fallback is a standalone capability toggle')
+    const fallbackToggle = findHost(fallbackLabel, (n) => n.tag === 'input')[0]
+    assert.equal(fallbackToggle.props.checked, false, 'path-two fallback is off by default')
+    assert.ok(text.includes('默认关闭：只用文本围栏桥接'))
     assert.equal(findHost(tree, (n) => n.tag === 'label' && textOf(n).trim() === '深度思考').length, 0, 'deepThink is no longer a global capability control')
     const estimateLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('估算用量'))[0]
     const estimateToggle = findHost(estimateLabel, (n) => n.tag === 'input')[0]

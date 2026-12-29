@@ -212,6 +212,8 @@ window.__ModuleLoader__.load({
       capabilityRiskSwitch: '风控自动切换中继或账号',
       capabilityRiskSwitchHint: '默认关闭：风控立即熔断并结束本轮。开启后允许自动回退：默认先直连，直连触发风控且尚未输出内容时，先尝试同一账号已绑定的受控中继；中继不可用或也触发风控时，再按账号池规则尝试下一个可用账号。每个触发风控的账号仍会熔断；中继不匹配不会发送，也不会反向从风控中继重试直连。',
       capabilityRelayHint: '自动切换的子选项，父项关闭时不可用。关闭时由直连作为初始入口；开启后从一开始就优先经真实浏览器页面提交，发送前仍校验专用浏览器登录账号与目标一致，不匹配时本地拒绝、不会借用其他账号。',
+      capabilityTaskFallback: '工作任务 tool_local 兜底（实验性）',
+      capabilityTaskFallbackHint: '默认关闭：只用文本围栏桥接。开启后，仅当路径一未产生合法工具调用时，才尝试豆包工作任务本地通道，把 tool_local 文件操作映射为本轮已声明的 DSH 工具调用；运行时的 .sessions/ 记账可能由插件本地完成，业务文件仍完全由 DSH 宿主执行。上游协议可能变动并触发风控，请谨慎开启。',
       capabilityEstimate: '估算用量',
       capabilityEstimateHint: '根据文本估算 token 用量用于展示，不代表上游计费统计。',
       runtimeTitle: '运行配置（高级）',
@@ -477,6 +479,8 @@ window.__ModuleLoader__.load({
       capabilityRiskSwitch: 'Auto-switch relay or account on risk control',
       capabilityRiskSwitchHint: 'Off by default: risk immediately trips the circuit and ends the turn. When enabled, automatic fallback is allowed: direct access is tried first, and a risk response before any visible output first tries the controlled relay bound to the same account; if that relay is unavailable or also hits risk, the next eligible pool account may be tried. Every flagged account is still tripped; a relay account mismatch never sends and risk on relay never retries direct.',
       capabilityRelayHint: 'Child option of automatic risk switching; unavailable while the parent is off. When off, direct access is the initial route. When on, requests prefer the real browser page from the start and still verify that its signed-in account matches the target before sending; a mismatch is rejected locally and never borrows another account.',
+      capabilityTaskFallback: 'Work-task tool_local fallback (experimental)',
+      capabilityTaskFallbackHint: 'Off by default: only the text fence bridge is used. When enabled, if path one produces no valid tool call, the Doubao work-task local channel is tried and tool_local file operations are mapped to DSH tools declared for this turn. Runtime .sessions/ bookkeeping may be written locally; business files are still executed only by the DSH host. Upstream protocol may change and trigger risk control; enable with care.',
       capabilityEstimate: 'Estimate token usage',
       capabilityEstimateHint: 'Estimates token usage from text for display; it is not upstream billing data.',
       runtimeTitle: 'Runtime settings (advanced)',
@@ -1846,6 +1850,7 @@ window.__ModuleLoader__.load({
           key: 'autoSwitchOnRisk', title: 'capabilityRiskSwitch', hint: 'capabilityRiskSwitchHint', checked: cfg.autoSwitchOnRisk === true,
           children: [{ key: 'preferRelay', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.preferRelay === true }],
         },
+        { key: 'taskModeFallback', title: 'capabilityTaskFallback', hint: 'capabilityTaskFallbackHint', checked: cfg.taskModeFallback === true },
         { key: 'estimateUsage', title: 'capabilityEstimate', hint: 'capabilityEstimateHint', checked: cfg.estimateUsage !== false },
       ]
       const capKeys = (version && Array.isArray(version.capabilities) && version.capabilities.length)
