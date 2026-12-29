@@ -66,7 +66,7 @@ test('e2e smoke: direct stream -> incremental continuation omits toolContract', 
   }
 })
 
-test('e2e smoke: multi-account failover skips 710022004 cooled account to healthy member', async () => {
+test('e2e smoke: 710022004 ends the turn on the flagged account, trips its circuit and never borrows the healthy member', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'dbw-e2e-pool-'))
   try {
     const store = createStateStore(join(dir, 'state.json'))
@@ -78,7 +78,7 @@ test('e2e smoke: multi-account failover skips 710022004 cooled account to health
     const calls = []
     const adapter = new DoubaoWorkAdapter({
       store, circuit, channel,
-      config: { autoRelayFallback: false },
+      config: { preferRelay: false },
       fetchImpl: async (url) => {
         calls.push(url)
         const enc = new TextEncoder()
@@ -91,9 +91,16 @@ test('e2e smoke: multi-account failover skips 710022004 cooled account to health
     // Note: single-account state.account is null -> candidateAccounts uses state.accounts ordered [A, B].
     const out = []
     for await (const chunk of adapter.stream({ model: 'work-auto', sessionId: 's-pool', messages: [{ role: 'user', content: 'hi' }] })) out.push(chunk)
-    assert.equal(calls.length, 2)
-    assert.equal(out.some((c) => c.type === 'text-delta' && c.text === 'from-B'), true)
-    assert.equal(adapter.lastTurn.account, accountIdOf(accountB).slice(0, 8))
+    assert.equal(calls.length, 1, 'no immediate retry, relay fallback or other-account failover after a risk response')
+    assert.equal(out.some((c) => c.type === 'text-delta' && c.text === 'from-B'), false)
+    assert.equal(out.at(-1).type, 'finish')
+    assert.equal(out.at(-1).reason.kind, 'error')
+    assert.equal(out.at(-1).reason.failure.code, 'AUTH')
+    assert.equal(adapter.lastTurn.account, accountIdOf(accountA).slice(0, 8))
+    assert.equal((await circuit.status(accountIdOf(accountA))).open, true)
+    assert.equal((await circuit.status(accountIdOf(accountB))).open, false)
+    const traffic = adapter.trafficSnapshot()
+    assert.deepEqual(traffic.map((row) => [row.account, row.transport, row.attempts, row.risks]), [[accountIdOf(accountA), 'direct', 1, 1]], 'only the actually attempted path is counted')
   } finally {
     rmSync(dir, { recursive: true, force: true })
   }

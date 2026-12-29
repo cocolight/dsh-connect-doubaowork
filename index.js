@@ -512,7 +512,7 @@ export function apply(ctx, rawConfig = {}) {
       try {
         const withoutRetired = (value) => {
           if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
-          const { showPointsCapsule: _retired, ...rest } = value
+          const { showPointsCapsule: _capsule, autoRelayFallback: _fallback, ...rest } = value
           return rest
         }
         const patchBody = withoutRetired(body)
@@ -596,7 +596,7 @@ export function apply(ctx, rawConfig = {}) {
       channel: channel.snapshot(), circuit: await circuit.status(accId), pool,
       poolEnabled: state.pool?.enabled !== false,
       login: acc ? auth.describe(acc) : null,
-      relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, config,
+      relay: relayAvailability({ port: config.cdpPort }), lastTurn: adapter.lastTurn, traffic: adapter.trafficSnapshot(), config,
       readings: readingSnapshot(accId),
       modelCount: Array.isArray(state.models) ? state.models.length : 0,
       models: Array.isArray(state.models) ? state.models.slice(0, 12).map((m) => ({ key: m.key, name: m.name, window: m.window, rateText: m.rateText })) : [],
@@ -617,7 +617,7 @@ export function apply(ctx, rawConfig = {}) {
         return { ...entry, login: account ? auth.describe(account) : null }
       }),
       relay: relayAvailability({ port: config.cdpPort }),
-      lastTurn: adapter.lastTurn, sessions: await adapter.conversationStats(), config,
+      lastTurn: adapter.lastTurn, traffic: adapter.trafficSnapshot(), sessions: await adapter.conversationStats(), config,
       readings: readingSnapshot(accId),
     })
   })

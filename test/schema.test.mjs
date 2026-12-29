@@ -11,7 +11,9 @@ test('Config schema fills defaults for empty input', () => {
   assert.equal(cfg.idleTimeoutSeconds, DEFAULTS.idleTimeoutSeconds)
   assert.equal(cfg.requestTimeoutSeconds, DEFAULTS.requestTimeoutSeconds)
   assert.equal(cfg.riskCooldownMinutes, DEFAULTS.riskCooldownMinutes)
-  assert.equal(cfg.autoRelayFallback, DEFAULTS.autoRelayFallback)
+  assert.equal(cfg.preferRelay, DEFAULTS.preferRelay)
+  assert.equal(cfg.preferRelay, false)
+  assert.equal('autoRelayFallback' in cfg, false)
   assert.equal(cfg.deepThink, DEFAULTS.deepThink)
   assert.equal(cfg.defaultEffort, DEFAULTS.defaultEffort)
   assert.equal(cfg.cdpPort, DEFAULTS.cdpPort)
@@ -38,17 +40,23 @@ test('Config schema rejects invalid values loudly', () => {
   assert.throws(() => readConfig({ maxConcurrent: 1.5 }), /必须是整数/)
   assert.throws(() => readConfig({ minIntervalMs: '1500' }), /必须是整数/)
   if (!usingSchemastery) {
-    assert.throws(() => normalizeConfig({ autoRelayFallback: 'yes' }))
+    assert.throws(() => normalizeConfig({ preferRelay: 'yes' }))
   }
 })
 
-test('retired capsule option from older profiles is ignored and stripped', () => {
-  const cfg = readConfig({ estimateUsage: false, showPointsCapsule: 'yes' })
+test('retired capsule and on-risk fallback options from older profiles are ignored and stripped', () => {
+  const cfg = readConfig({ estimateUsage: false, showPointsCapsule: 'yes', autoRelayFallback: true })
   assert.equal(cfg.estimateUsage, false)
   assert.equal('showPointsCapsule' in cfg, false)
+  assert.equal('autoRelayFallback' in cfg, false)
+  assert.equal(cfg.preferRelay, false, 'old automatic fallback opt-in never silently becomes relay-first')
   assert.equal('showPointsCapsule' in normalizeConfig({ estimateUsage: false, showPointsCapsule: false }), false)
+  assert.equal('autoRelayFallback' in normalizeConfig({ estimateUsage: false, autoRelayFallback: true }), false)
+  assert.equal(readConfig({ preferRelay: true }).preferRelay, true)
 })
 
 test('Config is Standard Schema compatible', () => {
+  Config({ preferRelay: true })
+  assert.throws(() => Config({ preferRelay: 'yes' }))
   assert.ok(Config && Config['~standard'] && typeof Config['~standard'].validate === 'function')
 })

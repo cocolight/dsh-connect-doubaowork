@@ -208,8 +208,8 @@ window.__ModuleLoader__.load({
       refreshMenu: '刷新模型目录',
       upstreamLevelsHint: '可选档位只来自上游模型目录公布的推理强度；没有公布时提供全部五档。',
       unsupportedEffortHint: '关闭某个档位后，如果已有会话仍选中它，请回到对话重新选择强度后再发送。',
-      capabilityRelay: '风控时自动切换 CDP 中继',
-      capabilityRelayHint: '直连触发豆包风控时改用受控浏览器页面提交；关闭后不会自动走中继。',
+      capabilityRelay: '优先使用受控浏览器中继',
+      capabilityRelayHint: '开启后从真实浏览器页面提交，发送前校验专用浏览器登录账号与目标一致；默认关闭走直连。无论开关如何，直连触发风控后都不会立即自动重发或切换其他账号。',
       capabilityEstimate: '估算用量',
       capabilityEstimateHint: '根据文本估算 token 用量用于展示，不代表上游计费统计。',
       runtimeTitle: '运行配置（高级）',
@@ -257,6 +257,9 @@ window.__ModuleLoader__.load({
       diagUnavailable: '否',
       diagLastTurnTitle: '上一轮请求',
       diagLastTurnLine: '账号 {account} · {transport}{continuation} · {bytes} bytes · 首字 {ttftMs}ms · 总耗时 {totalMs}ms · 结果 {reason}',
+      diagTrafficTitle: '请求路径统计（本次运行）',
+      diagTrafficLine: '账号 {account} · {transport} · 尝试 {attempts} · 成功 {successes}（{successRate}%）· 风控 {risks}（{riskRate}%）· 其他失败 {otherFailures}',
+      diagTrafficEmpty: '尚无请求记录',
       diagContinuation: ' · 真增量续接',
       diagDiagnosticsTitle: '运行状态',
       diagSessions: '近 7 天活跃会话：{count}',
@@ -468,8 +471,8 @@ window.__ModuleLoader__.load({
       refreshMenu: 'Refresh model catalog',
       upstreamLevelsHint: 'Options come only from reasoning levels published by the upstream model catalog; all five levels are shown when none are published.',
       unsupportedEffortHint: 'If an existing conversation still has a disabled effort selected, reselect its reasoning effort before sending again.',
-      capabilityRelay: 'Automatic CDP relay fallback on risk control',
-      capabilityRelayHint: 'Submits through a controlled browser page when direct access triggers Doubao risk control; when off, no automatic relay is used.',
+      capabilityRelay: 'Prefer controlled browser relay',
+      capabilityRelayHint: 'Submits through a real browser page and verifies that its signed-in account matches the target before sending. Off by default for direct access. In either mode, a risk response never triggers an immediate resend or another account attempt.',
       capabilityEstimate: 'Estimate token usage',
       capabilityEstimateHint: 'Estimates token usage from text for display; it is not upstream billing data.',
       runtimeTitle: 'Runtime settings (advanced)',
@@ -517,6 +520,9 @@ window.__ModuleLoader__.load({
       diagUnavailable: 'no',
       diagLastTurnTitle: 'Last request',
       diagLastTurnLine: 'account {account} · {transport}{continuation} · {bytes} bytes · first token {ttftMs}ms · total {totalMs}ms · result {reason}',
+      diagTrafficTitle: 'Request paths (this run)',
+      diagTrafficLine: 'account {account} · {transport} · attempts {attempts} · successes {successes} ({successRate}%) · risk {risks} ({riskRate}%) · other failures {otherFailures}',
+      diagTrafficEmpty: 'No request attempts recorded yet',
       diagContinuation: ' · incremental continuation',
       diagDiagnosticsTitle: 'Runtime status',
       diagSessions: 'Active sessions in the last 7 days: {count}',
@@ -1831,7 +1837,7 @@ window.__ModuleLoader__.load({
         })
       }
       const definitions = [
-        { key: 'autoRelayFallback', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.autoRelayFallback !== false },
+        { key: 'preferRelay', title: 'capabilityRelay', hint: 'capabilityRelayHint', checked: cfg.preferRelay === true },
         { key: 'estimateUsage', title: 'capabilityEstimate', hint: 'capabilityEstimateHint', checked: cfg.estimateUsage !== false },
       ]
       const capKeys = (version && Array.isArray(version.capabilities) && version.capabilities.length)
@@ -1909,6 +1915,7 @@ window.__ModuleLoader__.load({
       const circuit = data.circuit || {}
       const identity = data.identity || {}
       const lastTurn = data.lastTurn
+      const traffic = Array.isArray(data.traffic) ? data.traffic : []
       return h('div', { style: styles.panel },
         h('div', { style: styles.card },
           h('div', { style: styles.muted }, t('diagProviderLine', {
@@ -1941,6 +1948,16 @@ window.__ModuleLoader__.load({
           h('div', { style: styles.muted }, readingLine('quota', 'diagReadingQuota')),
           h('div', { style: styles.muted }, readingLine('points', 'diagReadingPoints')),
           h('div', { style: styles.muted }, readingLine('menu', 'diagReadingMenu'))
+        ),
+        h('div', { style: styles.card },
+          h('strong', null, t('diagTrafficTitle')),
+          traffic.length
+            ? traffic.map((row) => h('div', { key: String(row.account || '') + ':' + String(row.transport || ''), style: styles.muted }, t('diagTrafficLine', {
+                account: String(row.account || '-').slice(0, 8), transport: row.transport || '-', attempts: row.attempts ?? 0,
+                successes: row.successes ?? 0, successRate: row.successRate ?? 0, risks: row.risks ?? 0, riskRate: row.riskRate ?? 0,
+                otherFailures: row.otherFailures ?? 0,
+              })))
+            : h('div', { style: styles.muted }, t('diagTrafficEmpty'))
         ),
         h('div', { style: styles.card },
           h('strong', null, t('diagRuntimeConfig')),
