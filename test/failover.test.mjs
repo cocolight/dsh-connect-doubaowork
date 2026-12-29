@@ -51,7 +51,7 @@ async function harness({ accounts, active, fetchImpl, poolEnabled = true, busyWa
   const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
   const channel = createChannel({ minIntervalMs: 0, jitterMs: 0, ...(busyWaitMs !== undefined ? { maxConcurrent: 1, busyWaitMs } : {}) })
   const auth = withAuth ? createAuthLifecycle({ store }) : undefined
-  const adapter = new DoubaoWorkAdapter({ store, circuit, channel, auth, config: { estimateUsage: false, autoRelayFallback: false }, fetchImpl })
+  const adapter = new DoubaoWorkAdapter({ store, circuit, channel, auth, config: { estimateUsage: false, preferRelay: false }, fetchImpl })
   return { dir, store, channel, circuit, auth, adapter, cleanup: () => { channel.dispose(); auth?.dispose(); clearAllCooldowns(); rmSync(dir, { recursive: true, force: true }) } }
 }
 

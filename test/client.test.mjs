@@ -304,7 +304,7 @@ function makeFixtures() {
     hasAccount: true,
     config: {
       maxConcurrent: 1, minIntervalMs: 1500, jitterMs: 500, idleTimeoutSeconds: 45, requestTimeoutSeconds: 120,
-      defaultEffort: 'medium', deepThink: false, autoRelayFallback: true, estimateUsage: true,
+      defaultEffort: 'medium', deepThink: false, preferRelay: false, estimateUsage: true,
     },
     circuit: { open: false }, readings: {
       quota: { value: { remainingAmount: 6705, totalAmount: null, windows: [{ name: '活动赠送额度', windowType: '3', total: 6900, used: 195, remaining: 6705, percent: 2, endTime: futureExpiry }] } },
@@ -382,6 +382,10 @@ function makeFixtures() {
     channel: { started: 3, completed: 2, queued: 1, busyRefusals: 0, throttledMs: 1500 },
     circuit: { open: false }, relay: { available: false, hasBrowser: true, hasCookies: false },
     lastTurn: { account: 'abcd1234', transport: 'direct', continuation: true, bytes: 42, ttftMs: 100, totalMs: 250, reason: 'stop' },
+    traffic: [
+      { account: 'abcd1234ef567890', transport: 'direct', attempts: 4, successes: 3, risks: 1, otherFailures: 0, successRate: 75, riskRate: 25 },
+      { account: '0011223344556677', transport: 'relay', attempts: 2, successes: 2, risks: 0, otherFailures: 0, successRate: 100, riskRate: 0 },
+    ],
     sessions: { active: 2 },
     config: status.config,
     readings: {
@@ -2173,11 +2177,16 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     tree = renderSettings()
     const updatedEstimate = findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('估算用量'))[0], (n) => n.tag === 'input')[0]
     assert.equal(updatedEstimate.props.checked, false)
-    const relayLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('风控时自动切换 CDP 中继'))[0]
-    findHost(relayLabel, (n) => n.tag === 'input')[0].props.onChange({ target: { checked: false } })
+    const relayLabel = findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('优先使用受控浏览器中继'))[0]
+    assert.ok(relayLabel && textOf(tree).includes('默认关闭走直连') && textOf(tree).includes('不会立即自动重发或切换其他账号'))
+    const relayToggle = findHost(relayLabel, (n) => n.tag === 'input')[0]
+    assert.equal(relayToggle.props.checked, false, 'old automatic fallback is not presented as an enabled default')
+    relayToggle.props.onChange({ target: { checked: true } })
     await flush()
     setting = calls.filter((c) => c.suffix === '/settings' && c.method === 'POST').at(-1)
-    assert.deepEqual(setting.body, { autoRelayFallback: false })
+    assert.deepEqual(setting.body, { preferRelay: true })
+    tree = renderSettings()
+    assert.equal(findHost(findHost(tree, (n) => n.tag === 'label' && textOf(n).includes('优先使用受控浏览器中继'))[0], (n) => n.tag === 'input')[0].props.checked, true)
 
     tree = await switchTo('诊断')
     text = textOf(tree)
@@ -2185,6 +2194,9 @@ test('Capabilities toggles, diagnostics actions and SDK reference work in their 
     assert.ok(text.includes('运行 3'))
     assert.ok(text.includes('总耗时 250ms'))
     assert.ok(text.includes('读取点数失败'))
+    assert.ok(text.includes('请求路径统计（本次运行）'))
+    assert.ok(text.includes('账号 abcd1234 · direct · 尝试 4 · 成功 3（75%）· 风控 1（25%）· 其他失败 0'))
+    assert.ok(text.includes('账号 00112233 · relay · 尝试 2 · 成功 2（100%）· 风控 0（0%）· 其他失败 0'))
     const resume = findButton(tree, '解除本地风控熔断')
     resume.props.onClick()
     await flush()
