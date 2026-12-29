@@ -152,3 +152,140 @@ test('official StreamChunk protocol: error path still closes blocks and ends wit
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test('fenced tool bridge streams prose first and emits a declared call after clean finish', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-fence-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const fence = F + 'doubao-tool\n' + JSON.stringify({ name: 'read_file', arguments: { path: 'a.txt' } }) + '\n' + F
+    const reply = '我先读取文件。\n' + fence + '\n读取后继续。'
+    const adapter = new DoubaoWorkAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['SSE_ACK', { ack_client_meta: { conversation_id: 'c-fence' } }],
+        ['CHUNK_DELTA', { text: reply.slice(0, 11) }],
+        ['CHUNK_DELTA', { text: reply.slice(11, 37) }],
+        ['CHUNK_DELTA', { text: reply.slice(37) }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const tools = [{ name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-fence', tools, messages: [{ role: 'user', content: 'read a.txt' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+    assert.equal(text, '我先读取文件。\n\n读取后继续。')
+    assert.equal(text.includes('doubao-tool'), false)
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block.type === 'tool-call')
+    assert.equal(calls.length, 1)
+    assert.equal(calls[0].block.name, 'read_file')
+    assert.deepEqual(JSON.parse(calls[0].block.arguments), { path: 'a.txt' })
+    assert.equal(chunks.at(-1).reason.kind, 'tool-calls')
+    assert.equal(adapter.lastTurn.reason, 'tool-calls')
+    assert.equal(adapter.lastTurn.toolBridge.declared, 1)
+    assert.equal(adapter.lastTurn.toolBridge.calls, 1)
+    assert.equal(adapter.lastTurn.toolBridge.rejected, 0)
+    assert.equal(chunks.some((c) => c.type === 'usage'), false)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fenced tool bridge dedupes calls within one reply and keeps block order valid', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-multi-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const call = (path) => F + 'doubao-tool\n' + JSON.stringify({ name: 'read_file', arguments: { path } }) + '\n' + F
+    const reply = call('a.txt') + '\n中间说明\n' + call('a.txt') + '\n' + call('b.txt')
+    const adapter = new DoubaoWorkAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['CHUNK_DELTA', { text: reply.slice(0, 25) }],
+        ['CHUNK_DELTA', { text: reply.slice(25) }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const tools = [{ name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-multi', tools, messages: [{ role: 'user', content: 'read' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block.type === 'tool-call')
+    assert.deepEqual(calls.map((c) => JSON.parse(c.block.arguments).path), ['a.txt', 'b.txt'])
+    assert.equal(chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join(''), '\n中间说明\n\n')
+    assert.equal(chunks.at(-1).reason.kind, 'tool-calls')
+    assert.equal(adapter.lastTurn.toolBridge.calls, 2)
+    assert.equal(adapter.lastTurn.toolBridge.deduped, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('fenced tool bridge rejects malformed tagged calls and falls back to text finish', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-bad-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const reply = '说明\n' + F + 'doubao-tool\n{"name":"read_file","arguments":\n' + F
+    const adapter = new DoubaoWorkAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => sseResponse([
+        ['CHUNK_DELTA', { text: reply }],
+        ['SSE_REPLY_END', { end_type: 1 }],
+      ]),
+    })
+    const tools = [{ name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-bad', tools, messages: [{ role: 'user', content: 'read' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(chunks.some((c) => c.blockType === 'tool-call' || c.block?.type === 'tool-call'), false)
+    const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+    assert.match(text, /工具调用未执行/)
+    assert.equal(text.includes('"arguments"'), false)
+    assert.equal(chunks.at(-1).reason.kind, 'stop')
+    assert.equal(adapter.lastTurn.toolBridge.calls, 0)
+    assert.equal(adapter.lastTurn.toolBridge.rejected, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test('truncated stream never emits a fully written but unconfirmed tool call', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dbw-chunks-trunc-'))
+  try {
+    const store = createStateStore(join(dir, 'state.json'))
+    const circuit = createCircuitBreaker({ filePath: join(dir, 'circuit.json'), cooldownMs: 60_000 })
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const F = String.fromCharCode(96, 96, 96)
+    const reply = F + 'doubao-tool\n' + JSON.stringify({ name: 'read_file', arguments: { path: 'a.txt' } }) + '\n' + F
+    const enc = new TextEncoder()
+    const adapter = new DoubaoWorkAdapter({
+      store, circuit, channel,
+      config: { deepThink: false, estimateUsage: true },
+      fetchImpl: async () => new Response(new ReadableStream({ start(c) {
+        c.enqueue(enc.encode('event: CHUNK_DELTA\ndata: ' + JSON.stringify({ text: reply }) + '\n\n'))
+        c.close()
+      } }), { status: 200, headers: { 'content-type': 'text/event-stream' } }),
+    })
+    const tools = [{ name: 'read_file', description: 'read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: makeAccount(), model: '0', sessionId: 's-trunc', tools, messages: [{ role: 'user', content: 'read' }] })) chunks.push(c)
+    assertValidChunkSequence(chunks)
+    assert.equal(chunks.some((c) => c.blockType === 'tool-call' || c.block?.type === 'tool-call'), false)
+    assert.equal(chunks.at(-1).type, 'finish')
+    assert.equal(chunks.at(-1).reason.kind, 'error')
+    assert.equal(chunks.at(-1).reason.failure.code, 'MALFORMED_RESPONSE')
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
