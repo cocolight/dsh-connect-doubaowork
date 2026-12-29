@@ -7,7 +7,7 @@ import { join } from 'node:path'
 import { buildIdentityHeaders, buildIdentityQuery, createLocalSalt, deriveDeviceId, sanitizeQuery, validateIdentity } from '../lib/identity.mjs'
 import { createChannel, DEFAULT_MAX_CONCURRENT } from '../lib/channel.mjs'
 import { createCircuitBreaker } from '../lib/circuit.mjs'
-import { renderPrompt } from '../lib/prompt.mjs'
+import { fitUnderBudget, renderPrompt } from '../lib/prompt.mjs'
 import { instructionsFingerprint, isContinuation, rememberSession, sessionFor, threadKeyOf } from '../lib/session.mjs'
 import { mayBeEnvelope, toFailure } from '../lib/adapter.mjs'
 import { isTransportDrop, UpstreamError } from '../lib/upstream.mjs'
@@ -72,16 +72,59 @@ test('channel defaults to strict single concurrency per account', async () => {
   assert.equal(peak, 1)
 })
 
-test('prompt omits BOTH system instructions AND toolContract on continuation', () => {
+test('prompt keeps the tool contract on continuation but still omits system instructions', () => {
   const tools = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
   const messages = [{ role: 'user', content: 'hello' }]
   const full = renderPrompt({ messages, system: 'Be helpful.', tools, continuation: false })
   const cont = renderPrompt({ messages, system: 'Be helpful.', tools, continuation: true })
   assert.match(full, /System instructions:/i)
-  assert.match(full, /Available tools:/i)
+  assert.match(full, /可用工具（只能调用下面列出的工具名）/)
+  assert.match(full, /doubao-tool/)
+  assert.match(full, /提醒：需要读写文件/)
   assert.doesNotMatch(cont, /System instructions:/i)
-  assert.doesNotMatch(cont, /Available tools:/i)
+  assert.match(cont, /可用工具（只能调用下面列出的工具名）/)
+  assert.match(cont, /提醒：需要读写文件/)
   assert.match(cont, /User: hello/)
+})
+
+test('prompt replays assistant tool calls as fences and labels tool results by name', () => {
+  const tools = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+  const messages = [
+    { role: 'user', content: 'read a.txt' },
+    {
+      role: 'assistant',
+      content: [
+        { type: 'reasoning', text: 'hidden reasoning should not replay' },
+        { type: 'text', text: '我先读取文件。' },
+        { type: 'tool-call', id: 'call_abc', name: 'read_file', arguments: '{"path":"a.txt"}' },
+      ],
+    },
+    { role: 'tool', toolCallId: 'call_abc', content: [{ type: 'text', text: 'file body' }] },
+    { role: 'user', content: '总结一下' },
+  ]
+  const prompt = renderPrompt({ messages, system: '', tools })
+  assert.match(prompt, /Assistant: 我先读取文件。\n```doubao-tool\n\{"name":"read_file","arguments":\{"path":"a.txt"\}\}\n```/)
+  assert.match(prompt, /\[tool result\] read_file: file body/)
+  assert.doesNotMatch(prompt, /hidden reasoning should not replay/)
+  assert.doesNotMatch(prompt, /\[tool calls\]/)
+  assert.equal((prompt.match(/doubao-tool/g) || []).length >= 2, true)
+})
+
+test('prompt budget trimming keeps the final message, contract and tail reminder', () => {
+  const tools = [{ name: 'read_file', description: 'Read a file', parameters: { type: 'object', properties: { path: { type: 'string' } } } }]
+  const messages = [
+    { role: 'user', content: 'old '.repeat(900) },
+    { role: 'assistant', content: 'old answer '.repeat(900) },
+    { role: 'user', content: 'latest question' },
+  ]
+  const fitted = fitUnderBudget({ messages, system: 'Be brief.', tools, maxBytes: 5000 })
+  assert.equal(fitted.truncated, true)
+  assert.ok(fitted.bytes <= 5000)
+  assert.ok(fitted.messages.length >= 1)
+  assert.match(fitted.prompt, /User: latest question/)
+  assert.match(fitted.prompt, /可用工具（只能调用下面列出的工具名）/)
+  assert.match(fitted.prompt, /提醒：需要读写文件/)
+  assert.match(fitted.prompt, /更早的 \d+ 条对话因长度限制已省略/)
 })
 
 test('session uses sessionId and checks instructionsFingerprint', () => {

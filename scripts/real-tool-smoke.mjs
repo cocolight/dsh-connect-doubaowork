@@ -1,0 +1,171 @@
+/**
+ * Real-model smoke for the fenced tool bridge.
+ *
+ * Sends ONE request using a read-only copy of the current DSH-host credential
+ * record (kept in memory) and a temporary copy of the desensitized plugin state.
+ * It checks that the adapter returns a valid tool-call block for the declared
+ * harmless read tool. It NEVER executes the tool, never edits a workspace file,
+ * and never writes host credentials. This consumes one account request; a
+ * cooling/circuited account is reported as-is and never resumed here.
+ */
+import { mkdtempSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { homedir, tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { createStateStore, defaultStatePath } from '../lib/store.mjs'
+import { createChannel } from '../lib/channel.mjs'
+import { createCircuitBreaker } from '../lib/circuit.mjs'
+import { DoubaoWorkAdapter } from '../lib/adapter.mjs'
+
+const dshHome = process.env.DSH_HOME || join(homedir(), '.dsh')
+
+function parseScalar(raw) {
+  const text = raw.trim()
+  if (text.startsWith('"')) { try { return JSON.parse(text) } catch { return text.slice(1, -1) } }
+  if (text.startsWith("'") && text.endsWith("'")) return text.slice(1, -1).replace(/''/g, "'")
+  if (text === '{}') return {}
+  if (text === '[]') return []
+  if (text === 'true') return true
+  if (text === 'false') return false
+  if (text === 'null' || text === '~') return null
+  return text
+}
+
+/** Minimal indentation-based mapping parser for the host's block-style YAML records. */
+function parseMappingLines(lines) {
+  const root = {}
+  const stack = [{ indent: -1, node: root }]
+  let lastParent = null
+  let lastKey = null
+  let lastWasScalar = false
+  for (const raw of lines) {
+    if (!raw.trim()) continue
+    const indent = raw.match(/^ */)[0].length
+    const text = raw.trim()
+    const m = text.match(/^([^:]+):(?:\s+(.*))?$/)
+    if (m) {
+      const key = m[1].trim()
+      const rest = (m[2] ?? '').trim()
+      while (stack.length > 1 && indent <= stack[stack.length - 1].indent) stack.pop()
+      const parent = stack[stack.length - 1].node
+      if (rest === '') {
+        const child = {}
+        parent[key] = child
+        stack.push({ indent, node: child })
+        lastWasScalar = false
+      } else {
+        parent[key] = parseScalar(rest)
+        lastWasScalar = true
+      }
+      lastParent = parent
+      lastKey = key
+    } else if (lastWasScalar && lastParent && lastKey) {
+      // YAML folds wrapped plain-scalar continuation lines with a space.
+      lastParent[lastKey] = String(lastParent[lastKey]) + ' ' + text
+    }
+  }
+  return root
+}
+
+/** Read only this plugin's grant records from the host YAML into memory. */
+function loadHostRecords(text) {
+  const records = new Map()
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  const start = lines.findIndex((l) => /^records:\s*$/.test(l))
+  if (start < 0) return records
+  let i = start + 1
+  while (i < lines.length) {
+    const m = lines[i].match(/^  ([a-z][a-z0-9-]*(?:\/[a-z0-9-]+)+):\s*$/)
+    if (!m) { i += 1; continue }
+    const key = m[1]
+    let j = i + 1
+    while (j < lines.length && !/^  [a-z][a-z0-9-]*(?:\/[a-z0-9-]+)+:\s*$/.test(lines[j]) && !/^[A-Za-z_]/.test(lines[j])) j += 1
+    if (key.startsWith('dsh-connect-doubaowork/')) {
+      const record = parseMappingLines(lines.slice(i + 1, j))
+      if (record.kind === 'grant' && record.payload && typeof record.payload === 'object') {
+        records.set(key, { kind: 'grant', payload: record.payload })
+      }
+    }
+    i = j
+  }
+  return records
+}
+
+const dir = mkdtempSync(join(tmpdir(), 'dbw-real-tool-smoke-'))
+let exitCode = 1
+try {
+  const hostCredentials = readFileSync(join(dshHome, '.credentials.yaml'), 'utf8')
+  const records = loadHostRecords(hostCredentials)
+  const memoryCredentials = {
+    kind: 'memory',
+    readRecord: async (key) => records.get(key),
+    modifyRecord: async (key, mutate) => {
+      const next = await mutate(records.get(key))
+      if (next) records.set(key, next)
+      else records.delete(key)
+      return next
+    },
+    deleteRecord: async (key) => { records.delete(key) },
+    listRecords: async () => [],
+  }
+  const tmpState = join(dir, 'state.json')
+  writeFileSync(tmpState, readFileSync(defaultStatePath()))
+  const store = createStateStore(tmpState, { credentials: memoryCredentials })
+  const state = await store.read()
+  const accounts = Array.isArray(state.accounts) ? state.accounts : []
+  const acc = (state.account && state.account.identity) ? state.account : (accounts.find((a) => a && a.identity) || state.account || accounts[0])
+  if (!acc || !acc.identity) {
+    console.log('SMOKE_OK: false')
+    console.log('ERROR: 没有可用的已登录账号快照（host 凭据中未找到对应记录）。')
+    exitCode = 1
+  } else {
+    const channel = createChannel({ minIntervalMs: 0, jitterMs: 0 })
+    const circuit = createCircuitBreaker({ cooldownMs: 60_000 })
+    const adapter = new DoubaoWorkAdapter({
+      store, channel, circuit,
+      config: { deepThink: false, defaultEffort: 'low', estimateUsage: true, requestTimeoutSeconds: 60, idleTimeoutSeconds: 30 },
+    })
+    const model = process.env.DOUBAO_SMOKE_MODEL || '0'
+    const tools = [{
+      name: 'read_file',
+      description: 'Read a UTF-8 text file from the current DSH workspace.',
+      parameters: {
+        type: 'object',
+        properties: { path: { type: 'string', description: 'Relative path inside the workspace' } },
+        required: ['path'],
+      },
+    }]
+    const messages = [{
+      role: 'user',
+      content: '请调用 read_file 工具读取当前工作区的 README.md 开头，参数 path 为 "README.md"。只发起工具调用并等待工具结果；不要凭猜测回答文件内容，也不要让用户手工执行。',
+    }]
+    const chunks = []
+    for await (const c of adapter.stream({ account: acc, model, sessionId: 'tool-smoke-' + Date.now(), tools, messages, reasoningEffort: 'low' })) chunks.push(c)
+    const calls = chunks.filter((c) => c.type === 'block-end' && c.block?.type === 'tool-call').map((c) => c.block)
+    const parsedCalls = calls.map((call) => {
+      let args
+      try { args = JSON.parse(call.arguments) } catch {}
+      return { name: call.name, arguments: call.arguments, parsedObject: Boolean(args && typeof args === 'object' && !Array.isArray(args)), parsedPath: args?.path }
+    })
+    const text = chunks.filter((c) => c.type === 'text-delta').map((c) => c.text).join('')
+    const finish = chunks.at(-1)
+    console.log('MODEL:', model)
+    console.log('CHUNK_TYPES:', JSON.stringify([...new Set(chunks.map((c) => c.type))]))
+    console.log('TEXT_HEAD:', JSON.stringify(text.slice(0, 400)))
+    console.log('CALLS:', JSON.stringify(parsedCalls))
+    console.log('FINISH:', JSON.stringify(finish))
+    console.log('LAST_TURN:', JSON.stringify(adapter.lastTurn))
+    const ok = Boolean(finish && finish.type === 'finish' && finish.reason?.kind === 'tool-calls')
+      && parsedCalls.length > 0
+      && parsedCalls.every((call) => call.name === 'read_file' && call.parsedObject)
+      && parsedCalls.some((call) => call.parsedPath === 'README.md')
+    console.log('SMOKE_OK:', ok)
+    exitCode = ok ? 0 : 1
+  }
+} catch (error) {
+  console.log('SMOKE_OK: false')
+  console.log('ERROR:', error?.message || String(error))
+  exitCode = 1
+} finally {
+  rmSync(dir, { recursive: true, force: true })
+}
+process.exit(exitCode)
